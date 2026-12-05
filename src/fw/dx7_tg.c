@@ -314,6 +314,29 @@ int dx7_bank_unpack(const uint8_t *data, int len, int voice, uint8_t ret[156])
 	return 0;
 }
 
+/* Dexed's Cartridge::packProgram: a voice -> its 128 bytes of a 32-voice bank */
+void dx7_voice_pack(const uint8_t *p, uint8_t b[128])
+{
+	for (int op = 0; op < 6; op++) {
+		const uint8_t *o = p + op * 21;
+		uint8_t *d = b + op * 17;
+		for (int i = 0; i < 11; i++) d[i] = o[i] & 0x7F;
+		d[11] = (uint8_t)(((o[12] & 3) << 2) | (o[11] & 3));
+		d[12] = (uint8_t)(((o[20] & 15) << 3) | (o[13] & 7));
+		d[13] = (uint8_t)(((o[15] & 7) << 2) | (o[14] & 3));
+		d[14] = o[16] & 0x7F;
+		d[15] = (uint8_t)(((o[18] & 31) << 1) | (o[17] & 1));
+		d[16] = o[19] & 0x7F;
+	}
+	for (int i = 0; i < 8; i++) b[102 + i] = p[126 + i] & 0x7F;
+	b[110] = p[134] & 0x1F;
+	b[111] = (uint8_t)(((p[136] & 1) << 3) | (p[135] & 7));
+	for (int i = 0; i < 4; i++) b[112 + i] = p[137 + i] & 0x7F;
+	b[116] = (uint8_t)(((p[143] & 7) << 4) | ((p[142] & 7) << 1) | (p[141] & 1));
+	b[117] = p[144] & 0x7F;
+	for (int i = 0; i < 10; i++) b[118 + i] = p[145 + i] & 0x7F;
+}
+
 void dx7_voice_name(const uint8_t patch[156], char name[11])
 {
 	for (int i = 0; i < 10; i++) {

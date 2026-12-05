@@ -65,4 +65,5 @@ void dx7q_play_map(uint32_t map[4]);   /* the engine's play map (DX7E_PLAY_OFS):
 /* the banks: a 4104-byte .syx (or 4096 raw) -> 32 voices unpacked (Dexed's Cartridge::unpackProgram) */
 int dx7_bank_unpack(const uint8_t *data, int len, int voice, uint8_t patch[156]);
 void dx7_voice_name(const uint8_t patch[156], char name[11]);
+void dx7_voice_pack(const uint8_t *patch, uint8_t packed[128]);   /* the inverse of dx7_bank_unpack's voice */
 extern const uint8_t dx7_init_voice[156];                   /* Dexed's INIT VOICE */

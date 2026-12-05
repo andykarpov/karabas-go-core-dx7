@@ -181,7 +181,9 @@ typedef struct { uint8_t tg, m[3]; } ev_t;   /* tg: one TG, or EV_ANY: the MIDI 
 static ev_t evq[64];
 static volatile uint32_t ev_w, ev_r;
 static volatile int pc_req[NTG];   /* program change from MIDI: voice + 1, done by the main loop (the bank) */
-static volatile int sx_got;        /* 1: a bulk dump in midi_bank, 2: a single voice taken */
+static volatile int sx_got;        /* 1: a bulk dump in midi_bank, 2: a single voice taken, 3: a parameter */
+static volatile int sx_req, sx_req_ch;
+static volatile uint8_t last_sx[3];      /* the last parameter change (the status row) */   /* a dump request (Dexed's): 1 the voice, 2 the bank; its channel */
 
 static void post_patch(int t, const uint8_t p[156])
 {
@@ -245,6 +247,25 @@ static void sysex_done(void)
 		memcpy(p, sx + 6, 155); p[155] = 0x3F;
 		for (int t = 0; t < NTG; t++) if (dx7_tg_takes(&tgs[t], ch)) dx7_tg_patch(&tgs[t], p);
 		sx_got = 2;
+	/* a parameter change: F0 43 1n gg pp dd F7, the voice's byte (gg << 7) + pp (Dexed: a uint8, <= 155);
+	   the TGs of the channel take it at their next note on */
+	} else if (sx_n == 7 && sx[1] == 0x43 && (sx[2] >> 4) == 1) {
+		const uint8_t o = (uint8_t)((sx[3] << 7) + sx[4]);
+		last_sx[0] = sx[3]; last_sx[1] = sx[4]; last_sx[2] = sx[5];
+		const uint8_t ch[1] = { (uint8_t)(0xB0 | (sx[2] & 15)) };
+		if (o <= 155)
+			for (int t = 0; t < NTG; t++)
+				if (dx7_tg_takes(&tgs[t], ch)) {
+					uint8_t p[156];
+					memcpy(p, tgs[t].patch, 156);
+					p[o] = sx[5] & 0x7F;
+					dx7_tg_patch(&tgs[t], p);
+				}
+		sx_got = 3;
+	/* a dump request: F0 43 2n 00 F7 (the voice) / F0 43 2n 09 F7 (the bank): the main loop sends it */
+	} else if (sx_n == 5 && sx[1] == 0x43 && (sx[2] >> 4) == 2 && (sx[3] == 0 || sx[3] == 9) && !sx_req) {
+		sx_req_ch = sx[2] & 15;
+		sx_req = sx[3] == 0 ? 1 : 2;
 	}
 }
 
@@ -452,6 +473,37 @@ static void perf_save(void)
 	cur_perf = p;
 }
 
+/* ------------------------------------------------------------------ SysEx out (to the PC: USB MIDI, as Dexed's
+   "DX7 out"): the voice of a TG (VCED, 163 bytes) or its bank (32 voices, 4104 bytes), on channel n */
+static void sx_out(const uint8_t *d, int n) { for (int i = 0; i < n; i++) kg_midi_out(d[i], KG_MIDI_USB); }
+static uint8_t sx_sum(const uint8_t *d, int n) { unsigned s = 0; for (int i = 0; i < n; i++) s += d[i]; return (uint8_t)(-s & 0x7F); }
+
+static void send_voice(int t, int n)
+{
+	static uint8_t m[163];
+	m[0] = 0xF0; m[1] = 0x43; m[2] = (uint8_t)(n & 15); m[3] = 0x00; m[4] = 0x01; m[5] = 0x1B;
+	for (int i = 0; i < 155; i++) m[6 + i] = tgs[t].patch[i] & 0x7F;
+	m[161] = sx_sum(m + 6, 155); m[162] = 0xF7;
+	sx_out(m, 163);
+	char name[11];
+	dx7_voice_name(tgs[t].patch, name);
+	snprintf(status, sizeof status, "voice out: TG%d '%s', channel %d", t + 1, name, n + 1);
+}
+
+static void send_bank(int t, int n)
+{
+	static uint8_t m[4104];
+	const int b = sel[t].b;
+	if (b >= 0 && loaded_b != b) load_bank(b);
+	m[0] = 0xF0; m[1] = 0x43; m[2] = (uint8_t)(n & 15); m[3] = 0x09; m[4] = 0x20; m[5] = 0x00;
+	if (b >= 0 && loaded_b == b && bank_len) memcpy(m + 6, bank_len == 4104 ? bank + 6 : bank, 4096);
+	else for (int v = 0; v < 32; v++) dx7_voice_pack(dx7_init_voice, m + 6 + v * 128);   /* no bank: INIT VOICE x 32 */
+	for (int i = 6; i < 4102; i++) m[i] &= 0x7F;
+	m[4102] = sx_sum(m + 6, 4096); m[4103] = 0xF7;
+	sx_out(m, 4104);
+	snprintf(status, sizeof status, "bank out: TG%d's, channel %d", t + 1, n + 1);
+}
+
 int main(void)
 {
 	for (unsigned i = 0; i < sizeof pal / sizeof pal[0]; i++) kg_palette((int)i, pal[i]);
@@ -461,7 +513,7 @@ int main(void)
 	gfx_text(24, 20, "DX7 x8", C_ACCENT, C_PANEL, FONT_B);
 	gfx_text(88, 20, "- F2 engine check", C_TEXT, C_PANEL, FONT_N);
 	gfx_text(24, SCR_H - 44, "1-8 TG  L/R voice  Up/Dn bank  C channel  [ ] pan  , . vol  Space C4  A all off  T tone  - = mix", C_DIM, C_PANEL, FONT_S);
-	gfx_text(24, SCR_H - 30, "R reverb  ; ' send   MIDI in: notes, program change, bend, sustain; SysEx: a bank or one voice", C_DIM, C_PANEL, FONT_S);
+	gfx_text(24, SCR_H - 30, "R reverb  ; ' send  V / B: voice / bank out (USB MIDI)   SysEx in: bank, voice, parameter, request", C_DIM, C_PANEL, FONT_S);
 	cursor_arrow();
 	kg_mouse_bounds(SCR_W, SCR_H);
 
@@ -509,6 +561,8 @@ int main(void)
 				if ((k.ch == 'p' || k.ch == 'P') && np) perf_load(cur_p + 1 < np ? cur_p + 1 : 0);
 				if ((k.ch == 'o' || k.ch == 'O') && np) perf_load(cur_p > 0 ? cur_p - 1 : np - 1);
 				if (k.ch == 'w' || k.ch == 'W') perf_save();
+				if (k.ch == 'v' || k.ch == 'V') send_voice(cur_tg, tgs[cur_tg].channel < 0 ? 0 : tgs[cur_tg].channel);
+				if (k.ch == 'b' || k.ch == 'B') send_bank(cur_tg, tgs[cur_tg].channel < 0 ? 0 : tgs[cur_tg].channel);
 				if (k.ch >= '1' && k.ch <= '8') cur_tg = k.ch - '1';
 				if (k.ch == 'c' || k.ch == 'C') {   /* off -> omni -> 1 .. 16 -> off */
 					dx7_tg_t *t = &tgs[cur_tg];
@@ -540,6 +594,14 @@ int main(void)
 		for (int t = 0; t < NTG; t++) if (pc_req[t]) { sel[t].v = pc_req[t] - 1; pc_req[t] = 0; select_voice_tg(t); }
 		if (sx_got == 1) { midi_bank_ok = 1; snprintf(status, sizeof status, "bulk dump in: the MIDI bank"); select_bank(nb); sx_got = 0; }
 		if (sx_got == 2) { snprintf(status, sizeof status, "single voice in"); sx_got = 0; }
+		if (sx_got == 3) { snprintf(status, sizeof status, "parameter in: %02X %02X = %d", last_sx[0], last_sx[1], last_sx[2]); sx_got = 0; }
+		if (sx_req) {   /* Dexed's request: the first TG of the channel, else the current one */
+			const uint8_t ch[1] = { (uint8_t)(0xB0 | sx_req_ch) };
+			int t = cur_tg;
+			for (int i = NTG - 1; i >= 0; i--) if (dx7_tg_takes(&tgs[i], ch)) t = i;
+			if (sx_req == 1) send_voice(t, sx_req_ch); else send_bank(t, sx_req_ch);
+			sx_req = 0;
+		}
 		const kg_mouse_t *m = kg_mouse();
 		kg_cursor_at(m->x, m->y, 1);
 
