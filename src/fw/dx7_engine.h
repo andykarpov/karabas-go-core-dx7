@@ -13,6 +13,7 @@
 #define DX7E_CDAT_OFS  0x1024u   /* W: push {command address, data} into the queue; the address + 1 */
 #define DX7E_CFREE_OFS 0x1028u   /* R: free entries of the queue (512); W: any: push the commit marker */
 #define DX7E_MIX_OFS   0x102Cu   /* W: bits 2..0 the mix shift (the voice sum >> shift, default 3) */
+#define DX7E_FMST_OFS  0x1030u   /* R: bits 31..16 passes that waited for the queue (late), 15..0 pushes lost (queue full) */
 #define DX7E_WIN       0x2000u
 
 /* Ф2 FM engine (src/sim/engine/dx7_eng.c is its model, src/rtl/dx7_fm.v the RTL; docs/PLAN.md «Устройство RTL-

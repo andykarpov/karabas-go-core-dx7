@@ -1,14 +1,19 @@
 # the ISS (see iss.cpp) with the model of the engine
-iss: iss.cpp sdcard.h dx7_emodel.o
-	g++ -O2 -o $@ $< dx7_emodel.o
-dx7_emodel.o: ../fw/dx7_emodel.c ../fw/dx7_engine.h
+ENGM := engine/dx7_eng.c engine/dx7_ops.c engine/dx7_egs.c engine/dx7_freq.c
+ENGO := $(patsubst engine/%.c,obj_eng/%.o,$(ENGM))
+obj_eng/%.o: engine/%.c $(wildcard engine/*.h) ../fw/dx7_engine.h
+	@mkdir -p obj_eng
+	gcc -O2 -std=c99 -Wall -c -o $@ $<
+iss: iss.cpp sdcard.h dx7_emodel.o $(ENGO)
+	g++ -O2 -o $@ $< dx7_emodel.o $(ENGO)
+dx7_emodel.o: ../fw/dx7_emodel.c ../fw/dx7_engine.h engine/dx7_eng.h
 	gcc -O2 -c -o $@ $<
 
 
 # Ф1: the SoC RTL (dx7_tb = dx7_soc + dx7_video) on the pin models of the SDRAM / SRAM: obj_rtl/tb_rtl
 CORE ?= VexRiscv_16k2wd
 MODS := ../../modules/rtl
-RTL := dx7_tb.v ../rtl/dx7_soc.v ../rtl/dx7_engine.v ../rtl/spi_master.v ../rtl/dx7_sdram.v ../rtl/dx7_sram.v ../rtl/dx7_video.v ../rtl/vexriscv/$(CORE).v \
+RTL := dx7_tb.v ../rtl/dx7_soc.v ../rtl/dx7_engine.v ../rtl/dx7_fm.v ../rtl/dx7_fm_rom.v ../rtl/spi_master.v ../rtl/dx7_sdram.v ../rtl/dx7_sram.v ../rtl/dx7_video.v ../rtl/vexriscv/$(CORE).v \
        $(MODS)/ctl/kg_sync.v
 obj_rtl/tb_rtl: tb_rtl.cpp sdcard.h $(RTL)
 	verilator --cc --exe --build -j 3 -O3 -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN \
