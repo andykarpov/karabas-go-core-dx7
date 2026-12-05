@@ -1,0 +1,29 @@
+# Host reference renderer built from Dexed sources (upstream/dexed, GPL-3):
+# EngineMkI + msfa (env.h defines ACCURATE_ENVELOPE).
+DEX  = ../../../upstream/dexed/source
+SRCS = dexed_ref.cpp mki_tu.cpp \
+       $(addprefix $(DEX)/msfa/,dx7note.cc env.cc exp2.cc fm_core.cc fm_op_kernel.cc freqlut.cc lfo.cc pitchenv.cc sin.cc porta.cpp)
+CXXFLAGS = -O2 -std=c++17 -Istub -I$(DEX) -I$(DEX)/msfa -w
+
+dexed_ref: $(SRCS) stub/debugger/MemoryLogger.h stub/libMTSClient.h stub/Tunings.h
+	nice -n 19 $(CXX) $(CXXFLAGS) -o $@ $(SRCS)
+
+clean:
+	rm -f dexed_ref_n1
+	rm -f dexed_ref
+
+# dexed_ref_n1: the same with the block size N = 1 (LG_N = 0): envelope, LFO and
+# pitch EG step every sample, as the RTL EGS does. Patched copy of the tree in
+# ../../../build/dexed_n1 (symlinks, only msfa/synth.h rewritten).
+N1 = ../../../build/dexed_n1
+$(N1)/stamp: $(DEX)/msfa/synth.h
+	rm -rf $(N1) && mkdir -p $(N1)/msfa $(N1)/engine
+	for f in $(DEX)/msfa/*; do ln -s $$(realpath $$f) $(N1)/msfa/; done
+	for f in $(DEX)/engine/*; do ln -s $$(realpath $$f) $(N1)/engine/; done
+	ln -s $$(realpath $(DEX)/debugger) $(N1)/debugger
+	rm $(N1)/msfa/synth.h && sed 's/const static int LG_N = 6;/const static int LG_N = 0;/' $(DEX)/msfa/synth.h > $(N1)/msfa/synth.h
+	grep -q 'LG_N = 0;' $(N1)/msfa/synth.h && touch $@
+
+dexed_ref_n1: $(N1)/stamp dexed_ref.cpp mki_tu.cpp
+	nice -n 19 $(CXX) -O2 -std=c++17 -Istub -I$(N1) -I$(N1)/msfa -w -o $@ dexed_ref.cpp mki_tu.cpp \
+	  $(addprefix $(N1)/msfa/,dx7note.cc env.cc exp2.cc fm_core.cc fm_op_kernel.cc freqlut.cc lfo.cc pitchenv.cc sin.cc porta.cpp)
