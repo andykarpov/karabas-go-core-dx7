@@ -14,7 +14,7 @@ static uint32_t midi_on_until, status_until;
 static char status_shown[64];
 
 void ui_want_repaint(void) { repaint = 1; }
-void ui_goto(int scr) { ui_scr = scr; repaint = 1; ui.focus = 0; }
+void ui_goto(int scr) { if (scr == SCR_LIB && ui_scr != SCR_LIB) lib_enter(cur_tg); ui_scr = scr; repaint = 1; ui.focus = 0; }
 
 const char *ui_bank_short(int b)
 {
@@ -178,7 +178,15 @@ static const struct { uint16_t f; int16_t x, y; uint8_t b; int8_t w; const char 
 	/* the VOICE and LIBRARY tabs */
 	{ 122, 230, 12, 1, 0, 0 }, { 123, 230, 12, 0, 0, 0 }, { 126, 320, 240, 0, 0, "ui-voice" },
 	{ 128, 300, 12, 1, 0, 0 }, { 129, 300, 12, 0, 0, 0 }, { 132, 320, 240, 0, 0, "ui-library" },
-	{ 134, 120, 12, 1, 0, 0 }, { 135, 120, 12, 0, 0, 0 }, { 138, 320, 240, 0, 0, "ui-perf-end" },
+	/* LIBRARY: voice 5 selected, dragged onto slot 8 (a move), copied; voice 1, paste; Save as (the dialog), OK */
+	{ 140, 250, 123, 1, 0, 0 }, { 141, 250, 123, 0, 0, 0 },
+	{ 143, 250, 123, 1, 0, 0 }, { 144, 250, 171, 1, 0, 0 }, { 145, 250, 171, 0, 0, 0 }, { 147, 600, 400, 0, 0, "ui-lib-moved" },
+	{ 149, 530, 103, 1, 0, 0 }, { 150, 530, 103, 0, 0, 0 },
+	{ 152, 250, 59, 1, 0, 0 }, { 153, 250, 59, 0, 0, 0 },
+	{ 155, 600, 103, 1, 0, 0 }, { 156, 600, 103, 0, 0, 0 }, { 158, 600, 400, 0, 0, "ui-lib-pasted" },
+	{ 160, 566, 221, 1, 0, 0 }, { 161, 566, 221, 0, 0, 0 }, { 163, 600, 400, 0, 0, "ui-lib-saveas" },
+	{ 165, 346, 261, 1, 0, 0 }, { 166, 346, 261, 0, 0, 0 }, { 169, 600, 400, 0, 0, "ui-lib-saved" },
+	{ 172, 120, 12, 1, 0, 0 }, { 173, 120, 12, 0, 0, 0 }, { 176, 320, 240, 0, 0, "ui-perf-end" },
 };
 
 void ui_bench_input(uint32_t frame, kg_mouse_t *m)

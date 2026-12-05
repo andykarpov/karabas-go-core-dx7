@@ -29,3 +29,4 @@ void voice_paint(void);
 void voice_run(void);
 void lib_paint(void);
 void lib_run(void);
+void lib_enter(int t);                               /* LIBRARY for TG t */
