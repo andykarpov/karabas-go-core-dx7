@@ -1,0 +1,193 @@
+/* ui_main.c - the frame of the DX7 core's screens (ui_screens.h): the top bar (the tabs, the performance, the MIDI
+   dot, the status for a few seconds), the switch of screens, the dialogs (Load performance, a question, a name),
+   the bench's mouse script. Part of karabas-go-core-dx7 (GPL-3). */
+#include <stdio.h>
+#include <string.h>
+#include "ui.h"
+#include "ui_screens.h"
+#include "dx7_app.h"
+
+int ui_scr = SCR_PERF;
+static int repaint = 1, dlg, dlg_paint;
+static unsigned midi_seen;
+static uint32_t midi_on_until, status_until;
+static char status_shown[64];
+
+void ui_want_repaint(void) { repaint = 1; }
+void ui_goto(int scr) { ui_scr = scr; repaint = 1; ui.focus = 0; }
+
+const char *ui_bank_short(int b)
+{
+	static char s[64];
+	if (b < 0) return "init";
+	if (b >= nb) return "midi";
+	const char *n = strrchr(bname[b], '/');
+	n = n ? n + 1 : bname[b];
+	if (bnum[b] >= 0) { const char *u = strchr(n, '_'); if (u) n = u + 1; }
+	snprintf(s, sizeof s, "%s", n);
+	char *d = strrchr(s, '.');
+	if (d) *d = 0;
+	return s;
+}
+
+void ui_name(const uint8_t *p, char out[11])
+{
+	char n[11];
+	dx7_voice_name(p, n);
+	int k = 0;
+	for (int i = 0; n[i]; i++) if (n[i] != ' ' || (k && out[k - 1] != ' ')) out[k++] = n[i];
+	while (k && out[k - 1] == ' ') k--;
+	out[k] = 0;
+}
+
+/* ------------------------------------------------------------------ the top bar */
+static const char *const tab_names[3] = { "PERFORMANCE", "VOICE", "LIBRARY" };
+
+static void topbar_run(void)
+{
+	int s = ui_scr;
+	if (ui_tabs(10, 72, 4, tab_names, 3, &s)) ui_goto(s);
+	ui.bg = C_BG;
+	char b[64];
+	if (cur_p >= 0) snprintf(b, sizeof b, "%03d %s", perf[cur_p].num, perf[cur_p].name); else strcpy(b, "-");
+	ui_rtext(20, 480, 4, 152, b, C_TEXT, FONT_N);
+	const uint32_t now = (uint32_t)kg_time_us();
+	const unsigned mb = app_midi_bytes();
+	if (mb != midi_seen) { midi_seen = mb; midi_on_until = now + 150000; }
+	ui_dot(22, 440, 10, (int32_t)(midi_on_until - now) > 0);
+	ui_text(23, 450, 7, 24, "MIDI", C_DIM, FONT_S);
+	/* the status: a few seconds after it changed */
+	if (strcmp(status, status_shown)) { strcpy(status_shown, status); status_until = now + 4000000; }
+	ui_text(21, 326, 7, 108, (int32_t)(status_until - now) > 0 ? status_shown : "", C_DIM, FONT_S);
+}
+
+/* ------------------------------------------------------------------ the dialogs */
+static void (*confirm_yes)(void);
+static void (*name_done)(const char *);
+static char dlg_text[64], dlg_title[40], dlg_name[40];
+static int dl_sel, dl_first;
+
+void ui_dialog(int kind) { dlg = kind; dlg_paint = 1; ui.modal = kind != DLG_NONE; ui.focus = 0; if (!kind) repaint = 1; }
+void ui_confirm(const char *text, void (*yes)(void)) { snprintf(dlg_text, sizeof dlg_text, "%s", text); confirm_yes = yes; ui_dialog(DLG_CONFIRM); }
+void ui_ask_name(const char *title, const char *init, void (*done)(const char *))
+{
+	snprintf(dlg_title, sizeof dlg_title, "%s", title);
+	snprintf(dlg_name, sizeof dlg_name, "%s", init);
+	name_done = done;
+	ui_dialog(DLG_NAME);
+}
+
+static void window(int x, int y, int w, int h, const char *title)
+{
+	gfx_fill(x + 4, y + 4, w, h, C_INSET);   /* the shadow: no alpha in the video, a solid one */
+	gfx_fill(x, y, w, h, C_PANEL); gfx_rect(x, y, w, h, C_FRAME_HI);
+	gfx_fill(x + 1, y + 1, w - 2, 20, C_FRAME);
+	gfx_text(x + 8, y + 3, title, C_TEXT, -1, FONT_B);
+	gfx_text(x + w - 18, y + 3, "x", C_DIM, -1, FONT_B);
+}
+
+static const char *perf_item(int i)
+{
+	static char s[48];
+	snprintf(s, sizeof s, "%06d %s", perf[i].num, perf[i].name);
+	return s;
+}
+
+static int close_box(int x, int y, int w)
+{
+	ui_area(UI_DLG + 99, x + w - 22, y + 1, 21, 20, 0);
+	return ui_clicked(UI_DLG + 99);
+}
+
+static void dialog_run(void)
+{
+	ui.bg = C_PANEL;
+	if (dlg == DLG_LOAD_PERF) {
+		const int x = 140, y = 92, w = 360, h = 300;
+		if (dlg_paint) {
+			window(x, y, w, h, "Load performance");
+			gfx_text(x + 8, y + 28, "/performance", C_DIM, -1, FONT_S);
+			gfx_text(x + 8, y + h - 26, "Enter / double click: load", C_DIM, -1, FONT_S);
+			dl_sel = cur_p < 0 ? 0 : cur_p; dl_first = dl_sel > 6 ? dl_sel - 6 : 0;
+		}
+		const int r = ui_list(UI_DLG, x + 8, y + 44, w - 16, 13, np, perf_item, &dl_sel, &dl_first, 0);
+		if (ui_button(UI_DLG + 20, x + w - 160, y + h - 28, 72, "Load", !np) || r == 2 || (ui.key == 0x100 + 0x28 && np)) {
+			ui_dialog(DLG_NONE);
+			perf_load(dl_sel);
+		} else if (ui_button(UI_DLG + 21, x + w - 80, y + h - 28, 72, "Cancel", 0) || close_box(x, y, w) || ui.key == 0x100 + 0x29)
+			ui_dialog(DLG_NONE);
+		else if (ui.key == 0x100 + 0x51 && dl_sel < np - 1) { dl_sel++; if (dl_sel >= dl_first + 13) dl_first++; }
+		else if (ui.key == 0x100 + 0x52 && dl_sel > 0) { dl_sel--; if (dl_sel < dl_first) dl_first--; }
+	} else if (dlg == DLG_CONFIRM) {
+		const int x = 170, y = 180, w = 300, h = 100;
+		if (dlg_paint) { window(x, y, w, h, "Sure?"); gfx_text(x + 12, y + 34, dlg_text, C_TEXT, -1, FONT_N); }
+		if (ui_button(UI_DLG + 20, x + w - 160, y + h - 28, 72, "Yes", 0) || ui.key == 0x100 + 0x28) {
+			ui_dialog(DLG_NONE);
+			if (confirm_yes) confirm_yes();
+		} else if (ui_button(UI_DLG + 21, x + w - 80, y + h - 28, 72, "No", 0) || close_box(x, y, w) || ui.key == 0x100 + 0x29)
+			ui_dialog(DLG_NONE);
+	} else if (dlg == DLG_NAME) {
+		const int x = 170, y = 170, w = 300, h = 110;
+		if (dlg_paint) { window(x, y, w, h, dlg_title); gfx_text(x + 12, y + 34, "name", C_DIM, -1, FONT_S); ui.focus = UI_DLG + 1; }
+		const int e = ui_edit(UI_DLG + 1, x + 48, y + 30, w - 60, dlg_name, 33);
+		if (ui_button(UI_DLG + 20, x + w - 160, y + h - 28, 72, "OK", !dlg_name[0]) || (e == 2 && dlg_name[0])) {
+			ui_dialog(DLG_NONE);
+			if (name_done) name_done(dlg_name);
+		} else if (ui_button(UI_DLG + 21, x + w - 80, y + h - 28, 72, "Cancel", 0) || close_box(x, y, w) || ui.key == 0x100 + 0x29)
+			ui_dialog(DLG_NONE);
+	}
+	dlg_paint = 0;
+}
+
+/* ------------------------------------------------------------------ the frame */
+void ui_start(void) { ui_goto(SCR_PERF); }
+
+void ui_run(void)
+{
+	/* the keys of every screen (not while a name is typed) */
+	if (!ui.focus && !dlg) {
+		if (ui.key == 0x100 + 0x2B) { ui_goto((ui_scr + 1) % 3); ui.key = 0; }                    /* Tab */
+		else if (ui.key >= '1' && ui.key <= '8') { cur_tg = ui.key - '1'; repaint = 1; ui.key = 0; }
+	}
+	if (repaint) {
+		repaint = 0;
+		ui_repaint();
+		gfx_fill(0, 0, SCR_W, 24, C_BG);
+		gfx_text(8, 4, "DX7 x8", C_ACCENT, -1, FONT_B);
+		gfx_fill(0, 24, SCR_W, SCR_H - 24, C_PANEL);
+		if (ui_scr == SCR_PERF) perf_paint(); else if (ui_scr == SCR_VOICE) voice_paint(); else lib_paint();
+		if (dlg) dlg_paint = 1;
+	}
+	topbar_run();
+	if (dlg) { dialog_run(); return; }
+	if (ui_scr == SCR_PERF) perf_run(); else if (ui_scr == SCR_VOICE) voice_run(); else lib_run();
+}
+
+/* ------------------------------------------------------------------ the bench: a mouse script (frames from 100) */
+static const struct { uint16_t f; int16_t x, y; uint8_t b; int8_t w; const char *shot; } script[] = {
+	{ 100, 320, 240, 0, 0, "ui-perf" },
+	/* TG2's fader: press, drag up, release */
+	{ 102, 107, 300, 1, 0, 0 }, { 103, 107, 250, 1, 0, 0 }, { 104, 107, 250, 0, 0, 0 },
+	/* the wheel over TG3's pan (3 steps left), over TG1's ch */
+	{ 106, 190, 188, 0, -3, 0 }, { 107, 60, 85, 0, 1, 0 },
+	/* select TG5 (its header) */
+	{ 109, 340, 34, 1, 0, 0 }, { 110, 340, 34, 0, 0, "ui-perf-tg5" },
+	/* Load: the dialog, then Cancel */
+	{ 112, 440, 456, 1, 0, 0 }, { 113, 440, 456, 0, 0, 0 }, { 115, 300, 200, 0, 0, "ui-load" },
+	{ 117, 452, 374, 1, 0, 0 }, { 118, 452, 374, 0, 0, 0 },
+	/* the VOICE and LIBRARY tabs */
+	{ 122, 230, 12, 1, 0, 0 }, { 123, 230, 12, 0, 0, 0 }, { 126, 320, 240, 0, 0, "ui-voice" },
+	{ 128, 300, 12, 1, 0, 0 }, { 129, 300, 12, 0, 0, 0 }, { 132, 320, 240, 0, 0, "ui-library" },
+	{ 134, 120, 12, 1, 0, 0 }, { 135, 120, 12, 0, 0, 0 }, { 138, 320, 240, 0, 0, "ui-perf-end" },
+};
+
+void ui_bench_input(uint32_t frame, kg_mouse_t *m)
+{
+	static kg_mouse_t cur = { 320, 240, 0, 0 };
+	static const char *shot;
+	if (shot) { kg_shot(shot); shot = 0; }   /* a frame after its input: drawn */
+	cur.wheel = 0;
+	for (unsigned i = 0; i < sizeof script / sizeof script[0]; i++)
+		if (script[i].f == frame) { cur.x = script[i].x; cur.y = script[i].y; cur.buttons = script[i].b; cur.wheel = script[i].w; shot = script[i].shot; }
+	if (frame >= 100) *m = cur;
+}
