@@ -13,6 +13,11 @@ mouse UI (performances, voice editor, .syx librarian, SysEx over USB MIDI), reve
   behavioural reference (`src/sim/dexed_ref`).
 - [MiniDexed](https://github.com/probonopd/MiniDexed) (GPL-3.0): TX816 / performance behaviour and file formats.
 - Ken Shirriff's YM21280 die analysis (righto.com).
+- [karabas-go-core-ft2](https://github.com/andykarpov/karabas-go-core-ft2): the SoC (VexRiscv, SDRAM / SRAM, video,
+  audio, the ISS and the Verilator bench) this core is forked from.
+- [VexRiscv](https://github.com/SpinalHDL/VexRiscv) (MIT, `src/rtl/vexriscv/LICENSE`), [FatFs](http://elm-chan.org/fsw/ff/)
+  (ChaN, BSD-1-clause style, `src/fw/fatfs`), the SD / SPI code of xdemax's player core (MIT, `LICENSE.player-MIT`).
+- [Terminus Font](https://terminus-font.sourceforge.net/) (SIL OFL 1.1, `src/fw/font/OFL-Terminus.txt`).
 
 Yamaha DX7 factory voice banks are not part of this repository.
 

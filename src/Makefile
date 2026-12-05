@@ -25,7 +25,7 @@ MAP_T_go ?= 2
 MAP_T_mini ?= 2
 MAP_T_minig ?= 2
 MAP = -logic_opt off -ol high -xe n -xt 3 -register_duplication off -r 4 -global_opt off -mt 2 -detail -ir off -pr b -lc auto -power off
-PAR = -ol high -xe c -mt 4
+PAR = -ol high -xe c -mt 3   # the CPU limit of builds: 3 threads
 
 INCLUDES = $(wildcard ../modules/rtl/mcu/*.vh)
 

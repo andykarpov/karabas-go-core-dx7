@@ -13,7 +13,7 @@ SRC     := main.c gfx.c kg_rv32.c kg_board.c kg_trap.c syscalls.c kg_fs.c kg_sd.
 OD      := $(BUILD)/rv32/obj
 OBJ     := $(addprefix $(OD)/,$(SRC:.c=.o))
 
-all: $(BUILD)/rv32/dx7.bin
+all rv32: $(BUILD)/rv32/dx7.bin
 
 $(OD)/%.o: %.c *.h font/*.h fatfs/*.h
 	@mkdir -p $(dir $@)
@@ -30,4 +30,4 @@ $(BUILD)/rv32/dx7.bin: $(BUILD)/rv32/dx7.elf
 clean:
 	rm -rf $(BUILD)/rv32
 
-.PHONY: all clean
+.PHONY: all rv32 clean
