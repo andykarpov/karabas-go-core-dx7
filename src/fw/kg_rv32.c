@@ -39,11 +39,31 @@ void kg_cursor_at(int x, int y, int shown)
     MMIO_CURSOR = (shown ? 0x80000000u : 0) | ((uint32_t)(y & 0x7FF) << 16) | ((uint32_t)x & 0x7FF);
 }
 
+/* MIDI in: the 64-byte fifo of the SoC is drained into this ring at every engine tick (0.75 kHz) and at every
+   read; the mcu waits only 10 ms for room, so a SysEx dump of the PC needs it */
+#define MIDI_RING 8192u
+static uint8_t midi_ring[MIDI_RING];
+static volatile uint32_t midi_w, midi_r, midi_lost;
+void kg_midi_drain(void)
+{
+    for (;;)
+    {
+        const uint32_t v = MMIO_MIDI_IN;
+        if (v == 0xffffffffu) break;
+        if (midi_w - midi_r < MIDI_RING) midi_ring[midi_w++ % MIDI_RING] = (uint8_t)v;
+        else midi_lost++;
+    }
+}
 int kg_midi_in(void)
 {
-    const uint32_t v = MMIO_MIDI_IN;
-    return v == 0xffffffffu ? -1 : (int)(v & 0xffu);
+    uint32_t m;
+    __asm__ volatile ("csrrci %0, mstatus, 8" : "=r"(m));
+    kg_midi_drain();
+    const int b = midi_r == midi_w ? -1 : midi_ring[midi_r++ % MIDI_RING];
+    if (m & 8) __asm__ volatile ("csrsi mstatus, 8");
+    return b;
 }
+uint32_t kg_midi_lost(void) { return midi_lost; }
 
 void kg_midi_out(uint8_t b, unsigned to)
 {   /* STAT bit 3: the DIN fifo full (a byte = 320 us), bit 4: the mcu port full */

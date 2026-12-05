@@ -12,7 +12,7 @@ enum { C_BG, C_PANEL, C_TEXT, C_DIM, C_ACCENT, C_FRAME, C_OK };
 static const uint32_t pal[] = { 0x101418, 0x1e252c, 0xd8dee4, 0x7c8894, 0xf0a030, 0x3a4652, 0x60c060 };
 
 static volatile uint32_t ticks;
-void kg_audio_irq(void) { DX7E(DX7E_ACK_OFS) = 0; ticks++; }
+void kg_audio_irq(void) { DX7E(DX7E_ACK_OFS) = 0; ticks++; kg_midi_drain(); }
 
 static void irq_on(void)
 {
@@ -64,7 +64,7 @@ int main(void)
     irq_on();
 
     char midi[3 * 16 + 1] = "", buf[96], keyl[48] = "-";
-    unsigned nmidi = 0;
+    unsigned nmidi = 0, nsysex = 0, in_sysex = 0;
     for (uint32_t frame = 0;; frame++)
     {
         kg_input_poll();
@@ -82,7 +82,11 @@ int main(void)
         }
         for (int b; (b = kg_midi_in()) >= 0; nmidi++)
         {
-            kg_midi_out((uint8_t)b, KG_MIDI_DIN);   /* MIDI thru to the DIN out */
+            /* a SysEx goes back to the PC (the loop test of USB MIDI), the rest thru to MIDI_TX */
+            if (b == 0xF0) in_sysex = 1;
+            if (in_sysex) { kg_midi_out((uint8_t)b, KG_MIDI_USB); nsysex++; }
+            else kg_midi_out((uint8_t)b, KG_MIDI_DIN);
+            if (b == 0xF7 || (in_sysex && b >= 0x80 && b != 0xF0 && b < 0xF8)) in_sysex = 0;
             if (strlen(midi) >= sizeof midi - 3) memmove(midi, midi + 3, strlen(midi + 3) + 1);
             snprintf(midi + strlen(midi), 4, "%02x ", (unsigned)(b & 0xff));
         }
@@ -96,7 +100,7 @@ int main(void)
         snprintf(buf, sizeof buf, "x %d y %d buttons %lu wheel %d", m->x, m->y, (unsigned long)m->buttons, m->wheel);
         row(100, "mouse", buf);
         row(120, "key", keyl);
-        snprintf(buf, sizeof buf, "%u bytes", nmidi);
+        snprintf(buf, sizeof buf, "%u bytes, SysEx %u (echoed to USB), lost %lu", nmidi, nsysex, (unsigned long)kg_midi_lost());
         row(140, "MIDI in", buf);
         row(160, "", midi[0] ? midi : "-");
         snprintf(buf, sizeof buf, "%lu", (unsigned long)frame);
