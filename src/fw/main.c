@@ -202,13 +202,13 @@ static void tick_tg(void)
 {
 	if (!tg_ready) return;
 	if (patch_pending) { dx7_tg_patch(&tg, patch_req); patch_pending = 0; }
-	while (ev_r != ev_w) {
+	while (ev_r != ev_w && dx7_tg_room(&tg)) {
 		const ev_t *e = &evq[ev_r & 63];
 		if (e->m[0] == EV_ALL_OFF) dx7_tg_all_off(&tg);
 		else dx7_tg_midi(&tg, e->m, 3);
 		ev_r++;
 	}
-	for (int b; (b = kg_midi_in()) >= 0; ) midi_byte((uint8_t)b);
+	for (int b; dx7_tg_room(&tg) && (b = kg_midi_in()) >= 0; ) midi_byte((uint8_t)b);
 	dx7_tg_tick(&tg);
 }
 
@@ -291,6 +291,24 @@ int main(void)
 				if (frame == 1) post_ev(0x90, keys[i], 100);
 				if (frame == 31) post_ev(0x80, keys[i], 0);
 			}
+			/* the load: 24 notes at once on a patch with a moving pitch EG, LFO AM 99 (AMS 1..3) and vibrato;
+			   ISS marks 3 -> 4: the tick's cost, queue lost must stay 0 */
+			if (frame == 32) {
+				uint8_t p[156];
+				memcpy(p, dx7_init_voice, 156);
+				for (int op = 0; op < 6; op++) { p[op * 21 + 14] = (uint8_t)(op % 3 + 1); p[op * 21 + 16] = op ? 60 : 99; }
+				p[134] = 31;   /* algorithm 32: 6 carriers */
+				for (int k = 0; k < 4; k++) { p[126 + k] = 30; }
+				p[130] = 70; p[131] = 30; p[132] = 60; p[133] = 50;
+				p[137] = 40; p[138] = 0; p[139] = 50; p[140] = 99; p[142] = 4; p[143] = 3;
+				post_patch(p);
+				kg_mark(3);
+			}
+			for (int i = 0; i < 24; i++) {
+				if (frame == 33) post_ev(0x90, (uint8_t)(36 + i * 2), 100);
+				if (frame == 50) post_ev(0x80, (uint8_t)(36 + i * 2), 0);
+			}
+			if (frame == 58) kg_mark(4);
 		}
 
 		char name[11];

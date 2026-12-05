@@ -208,10 +208,38 @@ void dx7_ctrl_init(dx7_ctrl_t *c)
 static const uint8_t pitchmodsenstab[] = { 0, 10, 20, 33, 55, 92, 153, 255 };
 static const uint32_t ampmodsenstab[] = { 0, 4342338, 7171437, 16777216 };
 
+/* pt without the soft-float exp (~3000 instructions on rv32): tables (dx7_mod_tab.h, gen_pt_tab.py),
+   s = a * 2^16 + b * 2^8 + c, pt = P[a] (1 + F2[b]) (1 + F3[c]) in Q38, error < 2^-36; the floor is certain unless
+   the fraction is within 2^-16 of an integer (Dexed's double rounding is ~2^-25 there): then the real exp().
+   sim/dexed_ref/mod_check --pt: all 2^24 + 1 values against Dexed's expression. */
+#include "dx7_mod_tab.h"
+
+static uint64_t mulhi64(uint64_t a, uint64_t b)
+{
+	const uint64_t al = (uint32_t)a, ah = a >> 32, bl = (uint32_t)b, bh = b >> 32;
+	const uint64_t ll = al * bl, lh = al * bh, hl = ah * bl, hh = ah * bh;
+	const uint64_t mid = (ll >> 32) + (uint32_t)lh + (uint32_t)hl;
+	return hh + (lh >> 32) + (hl >> 32) + (mid >> 32);
+}
+
+uint32_t dx7_pt_exp(uint32_t s)
+{
+	if (s <= (1u << 24)) {
+		const uint64_t f2 = pt_f2[(s >> 8) & 255], f3 = pt_f3[s & 255];
+		const uint64_t f = f2 + f3 + mulhi64(f2, f3);
+		const uint64_t p = pt_p[s >> 16];
+		const uint64_t r = p + mulhi64(p, f);
+		const uint64_t fr = r & ((1ull << 38) - 1);
+		const uint64_t m = 1ull << 22;
+		if (fr >= m && fr < (1ull << 38) - m) return (uint32_t)(r >> 38);
+	}
+	return (uint32_t)exp(((float)s) / 262144 * 0.07 + 12.2);
+}
+
 uint32_t dx7_mod_pt(uint32_t amd_mod, int ams)
 {
 	uint32_t sensamp = (uint32_t)(((uint64_t)amd_mod * (uint64_t)ampmodsenstab[ams & 3]) >> 24);
-	return (uint32_t)exp(((float)sensamp) / 262144 * 0.07 + 12.2);
+	return dx7_pt_exp(sensamp);
 }
 
 void dx7_mod_tg(dx7_tgmod_t *o, const dx7_tgmod_t *prev, const uint8_t patch[156], const dx7_ctrl_t *c,

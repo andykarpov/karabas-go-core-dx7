@@ -35,7 +35,10 @@ void dx7_tg_patch(dx7_tg_t *t, const uint8_t patch[156]);   /* takes effect at t
 void dx7_tg_midi(dx7_tg_t *t, const uint8_t *msg, int len); /* one channel message */
 void dx7_tg_all_off(dx7_tg_t *t);
 int dx7_tg_active(const dx7_tg_t *t);                       /* keys down or held by the sustain pedal */
-void dx7_tg_tick(dx7_tg_t *t);                              /* once a tick (64 samples), after the MIDI of the tick */
+void dx7_tg_tick(dx7_tg_t *t);
+/* room in the engine queue for one more MIDI message (the worst: all notes off = a KEYOFF per voice); the caller
+   leaves the rest of the MIDI in its ring for the next tick (the queue drains every sample) */
+int dx7_tg_room(const dx7_tg_t *t);                              /* once a tick (64 samples), after the MIDI of the tick */
 
 /* the engine queue (dx7_tg.c): a command, then dx7q_commit() ends a batch; dx7q_room() = free entries */
 void dx7q_cmd(uint32_t addr, uint32_t data);

@@ -33,8 +33,28 @@ void dx7_tg_init(dx7_tg_t *t, int tg, int v0, int nv)
 	dx7q_commit();
 }
 
+/* the maximum of each VCED parameter: an operator (21), then 126..155 */
+static const uint8_t op_max[21] = { 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 3, 3, 7, 3, 7, 99, 1, 31, 99, 14 };
+static const uint8_t gl_max[30] = { 99, 99, 99, 99, 99, 99, 99, 99, 31, 7, 1, 99, 99, 99, 99, 1, 5, 7, 48,
+                                    127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 63 };
+
+/* a byte out of range (a damaged bank, a single voice SysEx): Dexed's normparm (value / 255 * max); the tables
+   indexed by the patch (LFO rate, pitch EG) never overrun */
+static void sanitize(uint8_t p[156])
+{
+	for (int i = 0; i < 156; i++) {
+		const uint8_t mx = i < 126 ? op_max[i % 21] : gl_max[i - 126];
+		if (p[i] > mx) p[i] = (uint8_t)((float)p[i] / 255 * mx);
+	}
+}
+
 /* Dexed: a program change resets the LFO (lfo.reset of the new parameters) */
-void dx7_tg_patch(dx7_tg_t *t, const uint8_t patch[156]) { memcpy(t->patch, patch, 156); dx7_lfo_reset(&t->lfo, t->patch + 137); }
+void dx7_tg_patch(dx7_tg_t *t, const uint8_t patch[156])
+{
+	memcpy(t->patch, patch, 156);
+	sanitize(t->patch);
+	dx7_lfo_reset(&t->lfo, t->patch + 137);
+}
 
 static void key_on(dx7_tg_t *t, int note, int vel)
 {
@@ -118,25 +138,30 @@ int dx7_tg_active(const dx7_tg_t *t)
 	return n;
 }
 
+int dx7_tg_room(const dx7_tg_t *t) { return dx7q_room() >= t->nv + 8; }
+
 /* a tick (Dexed's block, N = 64): the LFO of the TG, then the pitch EG of each voice that has played */
 void dx7_tg_tick(dx7_tg_t *t)
 {
 	const int32_t lv = dx7_lfo_sample(&t->lfo), ld = dx7_lfo_delay(&t->lfo);
 	dx7_tgmod_t m;
 	dx7_mod_tg(&m, t->mod_valid ? &t->mod_out : 0, t->patch, &t->ctrl, lv, ld);
-	int n = 0;
-	if (!t->mod_valid || m.lfop != t->mod_out.lfop) { dx7q_cmd(DX7C_TG(t->tg, DX7C_LFOP), (uint32_t)m.lfop); n++; }
-	for (int a = 0; a < 3; a++)
-		if ((m.used & (2u << a)) && (!t->mod_valid || !(t->mod_out.used & (2u << a)) || m.pt[a] != t->mod_out.pt[a])) {
-			dx7q_cmd(DX7C_TG(t->tg, DX7C_PT1 + a), m.pt[a]);
-			n++;
-		}
-	t->mod_out = m;
-	t->mod_valid = 1;
+	/* what does not fit in the queue now stays unsent (the cache keeps the old value): the next tick sends it */
+	int n = 0, room = dx7q_room() - 1;   /* - the commit */
+	if (room >= 4) {
+		if (!t->mod_valid || m.lfop != t->mod_out.lfop) { dx7q_cmd(DX7C_TG(t->tg, DX7C_LFOP), (uint32_t)m.lfop); n++; }
+		for (int a = 0; a < 3; a++)
+			if ((m.used & (2u << a)) && (!t->mod_valid || !(t->mod_out.used & (2u << a)) || m.pt[a] != t->mod_out.pt[a])) {
+				dx7q_cmd(DX7C_TG(t->tg, DX7C_PT1 + a), m.pt[a]);
+				n++;
+			}
+		t->mod_out = m;
+		t->mod_valid = 1;
+	}
 	for (int i = 0; i < t->nv; i++) {
 		if (!t->age[i]) continue;   /* never played */
 		const int32_t pe = dx7_penv_sample(&t->penv[i]);
-		if (pe != t->penv_out[i]) { dx7q_cmd(DX7C_VOICE(t->v0 + i, DX7C_PENV), (uint32_t)pe); t->penv_out[i] = pe; n++; }
+		if (pe != t->penv_out[i] && n < room) { dx7q_cmd(DX7C_VOICE(t->v0 + i, DX7C_PENV), (uint32_t)pe); t->penv_out[i] = pe; n++; }
 	}
 	if (n) dx7q_commit();
 }

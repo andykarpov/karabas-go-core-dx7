@@ -42,9 +42,10 @@ void dx7_ctrl_refresh(dx7_ctrl_t *c);
 
 /* a tick of a TG: from the LFO value / delay of this block, the patch and the controllers -> the LFO pitch (the
    engine's LFOP) and the AM pt of the sensitivities 1..3 (PT1..3).
-   pt costs a soft-float exp() (~3000 instructions on rv32): computed only for the sensitivities the patch's operators
-   use and only when amd_mod changes (prev: the last result of this TG, or 0) */
+   pt (dx7_pt_exp, integer) only for the sensitivities the patch's operators use and only when amd_mod changes
+   (prev: the last result of this TG, or 0) */
 typedef struct { int32_t lfop; uint32_t amd; uint8_t used; uint32_t pt[3]; } dx7_tgmod_t;
 void dx7_mod_tg(dx7_tgmod_t *o, const dx7_tgmod_t *prev, const uint8_t patch[156], const dx7_ctrl_t *c,
                 int32_t lfo_val, int32_t lfo_delay);
+uint32_t dx7_pt_exp(uint32_t sensamp);                  /* the same, integer: (uint32_t)exp(s / 262144 * 0.07 + 12.2) */
 uint32_t dx7_mod_pt(uint32_t amd_mod, int ams);         /* Dexed's exp(sensamp / 262144 * 0.07 + 12.2) */

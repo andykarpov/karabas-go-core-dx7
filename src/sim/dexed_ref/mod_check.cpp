@@ -4,6 +4,7 @@
 // params_[op].level_in = level - level * pt (the AM). Random patches, all 6 LFO waveforms, random controllers, key
 // ups and LFO restarts. Part of karabas-go-core-dx7 (GPL-3).
 // Usage: mod_check [patches] [seed]
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -50,6 +51,16 @@ static void rand_patch(uint8_t *p) {
 }
 
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "--pt")) {   // the integer pt: every sensamp 0..2^24
+        long bad = 0;
+        for (uint32_t s = 0; s <= (1u << 24); s++) {
+            const uint32_t ref = exp(((float)s) / 262144 * 0.07 + 12.2);
+            const uint32_t got = dx7_pt_exp(s);
+            if (ref != got && bad++ < 10) printf("pt %u: %u vs %u\n", s, got, ref);
+        }
+        printf("mod_check --pt: %u values, %ld mismatches\n", (1u << 24) + 1, bad);
+        return bad != 0;
+    }
     const int npatch = argc > 1 ? atoi(argv[1]) : 200;
     rs = argc > 2 ? (uint32_t)atoi(argv[2]) : 1;
     const double fs = 48000;
