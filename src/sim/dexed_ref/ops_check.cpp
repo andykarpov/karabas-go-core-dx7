@@ -125,12 +125,11 @@ struct CheckEngine : public EngineMkI {
     }
 };
 
-// one note of one voice: returns the mismatches
-static long run(const uint8_t *bank, int voice, int note, int algo, int fb, long frames, long keyoff, long *samples) {
-    uint8_t patch[156];
-    unpack(bank + voice * 128, patch);
-    if (algo >= 0) patch[134] = algo;
-    if (fb >= 0) patch[135] = fb;
+// the events of a run: key on (a re-trigger of the same voice: Dx7Note::init, the state carries over) / key off
+struct Ev { long at; int on, note, vel; };
+
+// one voice of a patch (156 bytes, unpacked): returns the mismatches
+static long run_patch(uint8_t *patch, const std::vector<Ev> &evs, long frames, long *samples) {
     CheckEngine engine;
     Controllers ctrls;
     ctrls.core = &engine;
@@ -146,7 +145,7 @@ static long run(const uint8_t *bank, int voice, int note, int algo, int fb, long
     alignas(Dx7Note) static unsigned char mem[sizeof(Dx7Note)];
     memset(mem, 0, sizeof mem);
     Dx7Note &dn = *new (mem) Dx7Note(std::make_shared<StdTuning>(), nullptr);
-    dn.init(patch, note, 100, 1, &ctrls);
+    dn.init(patch, evs[0].note, evs[0].vel, 1, &ctrls);
     dx7_env_t env[6];
     auto env_from_dexed = [&]() {   // the CPU's part: what Dx7Note::init computed per operator
         for (int op = 0; op < 6; op++) {
@@ -157,8 +156,11 @@ static long run(const uint8_t *bank, int voice, int note, int algo, int fb, long
     };
     env_from_dexed();
     for (long i = 0; i < frames; i++) {
-        if (i == keyoff) { dn.keyup(); for (int op = 0; op < 6; op++) dx7_egs_keyup(&env[op]); }
-        if (i == frames / 2 + keyoff / 2) { dn.init(patch, note + 7, 64, 1, &ctrls); env_from_dexed(); }   // re-trigger
+        for (size_t k = 1; k < evs.size(); k++)
+            if (evs[k].at == i) {
+                if (evs[k].on) { dn.init(patch, evs[k].note, evs[k].vel, 1, &ctrls); env_from_dexed(); }
+                else { dn.keyup(); for (int op = 0; op < 6; op++) dx7_egs_keyup(&env[op]); }
+            }
         AlignedBuf<int32_t, N> buf;
         buf.get()[0] = 0;
         int32_t lv = lfo.getsample(), ld = lfo.getdelay();
@@ -186,9 +188,45 @@ static long run(const uint8_t *bank, int voice, int note, int algo, int fb, long
     return engine.bad + engine.badenv;
 }
 
+// one note of a bank voice: key on at 0 (velocity 100), off at keyoff, again (note + 7, velocity 64) later
+static long run(const uint8_t *bank, int voice, int note, int algo, int fb, long frames, long keyoff, long *samples) {
+    uint8_t patch[156];
+    unpack(bank + voice * 128, patch);
+    if (algo >= 0) patch[134] = algo;
+    if (fb >= 0) patch[135] = fb;
+    std::vector<Ev> evs = { { 0, 1, note, 100 }, { keyoff, 0, 0, 0 }, { frames / 2 + keyoff / 2, 1, note + 7, 64 } };
+    return run_patch(patch, evs, frames, samples);
+}
+
+// random patches: the corners of the envelopes (rates / levels 0, 99, equal neighbours), every parameter in range
+static uint32_t rnd_state = 1;
+static uint32_t rnd() { rnd_state ^= rnd_state << 13; rnd_state ^= rnd_state >> 17; rnd_state ^= rnd_state << 5; return rnd_state; }
+static int rr(int n) { return (int)(rnd() % (uint32_t)n); }
+static int corner(int prev) {   // 0, 99, the previous value, or any
+    switch (rr(5)) { case 0: return 0; case 1: return 99; case 2: return prev; default: return rr(100); }
+}
+static void random_patch(uint8_t *p) {
+    memset(p, 0, 156);
+    for (int op = 0; op < 6; op++) {
+        uint8_t *o = p + op * 21;
+        for (int i = 0; i < 4; i++) o[i] = corner(i ? o[i - 1] : rr(100));
+        for (int i = 0; i < 4; i++) o[4 + i] = corner(i ? o[4 + i - 1] : rr(100));
+        o[8] = rr(100); o[9] = rr(100); o[10] = rr(100); o[11] = rr(4); o[12] = rr(4);
+        o[13] = rr(8); o[14] = rr(4); o[15] = rr(8); o[16] = rr(3) ? 80 + rr(20) : rr(100);
+        o[17] = rr(8) == 0; o[18] = rr(32); o[19] = rr(3) ? 0 : rr(100); o[20] = rr(15);
+    }
+    for (int i = 0; i < 4; i++) p[126 + i] = rr(100);
+    for (int i = 0; i < 4; i++) p[130 + i] = rr(2) ? 50 : rr(100);
+    p[134] = rr(32); p[135] = rr(8); p[136] = rr(2);
+    p[137] = rr(100); p[138] = rr(100); p[139] = rr(3) ? 0 : rr(100); p[140] = rr(2) ? 0 : rr(100);
+    p[141] = rr(2); p[142] = rr(6); p[143] = rr(8); p[144] = 24;
+    memcpy(p + 145, "RANDOM    ", 10);
+    p[155] = 0x3f;
+}
+
 int main(int argc, char **argv) {
     if (N != 1) { fprintf(stderr, "build with N = 1\n"); return 2; }
-    if (argc < 2) { fprintf(stderr, "usage: ops_check <bank.syx>...\n"); return 2; }
+    if (argc < 2) { fprintf(stderr, "usage: ops_check <bank.syx>... | ops_check --random <patches> <seed>\n"); return 2; }
     double fs = 48000;
     Exp2::init(); Tanh::init(); Sin::init();
     Freqlut::init(fs); Lfo::init(fs); PitchEnv::init(fs); Env::init_sr(fs); Porta::init_sr(fs);
@@ -202,6 +240,27 @@ int main(int argc, char **argv) {
         bad += fbad;
     }
     long frames = 48000, keyoff = 24000;
+    if (!strcmp(argv[1], "--random") && argc == 4) {
+        int np = atoi(argv[2]);
+        rnd_state = (uint32_t)strtoul(argv[3], 0, 0) | 1;
+        for (int k = 0; k < np; k++) {
+            uint8_t patch[156];
+            random_patch(patch);
+            long fr = 4800 + rr(48000);
+            std::vector<Ev> evs = { { 0, 1, 12 + rr(108), rr(128) } };
+            long t = 0;
+            for (int e = 0, ne = rr(5); e < ne; e++) {   // key off / re-trigger (also while down), early too
+                t += rr(4) ? rr(2000) : rr(20000);
+                if (t >= fr) break;
+                evs.push_back({ t, rr(3) != 0 ? (int)(evs.back().on == 0) : 1, 12 + rr(108), rr(128) });
+            }
+            long e = run_patch(patch, evs, fr, &samples);
+            runs++;
+            if (e) { badruns++; bad += e; fprintf(stderr, "random patch %d (algo %d fb %d): %ld\n", k, patch[134] + 1, patch[135], e); }
+        }
+        printf("ops_check: %ld random runs, %ld samples, %ld mismatching samples in %ld runs\n", runs, samples, bad, badruns);
+        return bad ? 1 : 0;
+    }
     for (int a = 1; a < argc; a++) {
         FILE *f = fopen(argv[a], "rb");
         if (!f) { perror(argv[a]); return 2; }

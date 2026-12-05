@@ -12,26 +12,35 @@ int dx7_egs_scaleoutlevel(int outlevel)
 	return outlevel >= 20 ? 28 + outlevel : levellut[outlevel];
 }
 
+/* the target and inc of segment ix (Env::advance), from the configuration */
+static int32_t seg_target(const dx7_env_t *e, int ix)
+{
+	int actual = dx7_egs_scaleoutlevel(e->levels[ix]) >> 1;
+	actual = (actual << 6) + e->outlevel - 4256;
+	if (actual < 16) actual = 16;
+	return actual << 16;
+}
+
+static int32_t seg_inc(const dx7_env_t *e, int ix)
+{
+	int qrate = ((e->rates[ix] * 41) >> 6) + e->rate_scaling;
+	if (qrate > 63) qrate = 63;
+	return dx7_egs_inc[qrate];
+}
+
+/* Env::advance: what it stores beyond target / inc / rising: the static count */
 static void advance(dx7_env_t *e, int ix)
 {
 	e->ix = (uint8_t)ix;
 	if (ix < 4) {
 		int newlevel = e->levels[ix];
-		int actual = dx7_egs_scaleoutlevel(newlevel) >> 1;
-		actual = (actual << 6) + e->outlevel - 4256;
-		if (actual < 16) actual = 16;
-		e->target = actual << 16;
-		e->rising = e->target > e->level;
-		int qrate = ((e->rates[ix] * 41) >> 6) + e->rate_scaling;
-		if (qrate > 63) qrate = 63;
-		if (e->target == e->level || (ix == 0 && newlevel == 0)) {
+		if (seg_target(e, ix) == e->level || (ix == 0 && newlevel == 0)) {
 			int sr = e->rates[ix] + e->rate_scaling;
 			if (sr > 99) sr = 99;
 			e->staticcount = (sr < 77 && ix == 0 && newlevel == 0) ? dx7_egs_static_att[sr] : dx7_egs_static[sr];
 		} else {
 			e->staticcount = 0;
 		}
-		e->inc = dx7_egs_inc[qrate];
 	}
 }
 
@@ -63,20 +72,21 @@ int32_t dx7_egs_sample(dx7_env_t *e)
 		}
 	}
 	if (e->ix < 3 || (e->ix < 4 && !e->down)) {
+		int32_t target = seg_target(e, e->ix), inc = seg_inc(e, e->ix);
 		if (e->staticcount) {
 			;
-		} else if (e->rising) {
+		} else if (target > e->level) {   /* rising */
 			const int32_t jump = 1716 << 16;
 			if (e->level < jump) e->level = jump;
-			e->level += (((17 << 24) - e->level) >> 24) * e->inc;
-			if (e->level >= e->target) {
-				e->level = e->target;
+			e->level += (((17 << 24) - e->level) >> 24) * inc;
+			if (e->level >= target) {
+				e->level = target;
 				advance(e, e->ix + 1);
 			}
 		} else {
-			e->level -= e->inc;
-			if (e->level <= e->target) {
-				e->level = e->target;
+			e->level -= inc;
+			if (e->level <= target) {
+				e->level = target;
 				advance(e, e->ix + 1);
 			}
 		}

@@ -14,10 +14,12 @@ typedef struct {
 	uint8_t rates[4], levels[4];
 	uint16_t outlevel;     /* 0..~4300 */
 	uint8_t rate_scaling;  /* 0..27 */
-	/* state */
-	int32_t level, target, inc, staticcount;
+	/* state: only what the RTL stores; target, inc and rising are made from the configuration at every step
+	   (rising = target > level holds in every state where the level moves) */
+	int32_t level;         /* 0 .. < 2^28 */
+	int32_t staticcount;   /* 21 bits */
 	uint8_t ix;            /* 0..3 segments, 4 = done */
-	uint8_t down, rising;
+	uint8_t down;
 } dx7_env_t;
 
 #define DX7_SR_MUL 15414067u   /* (44100.0 / 48000) * 2^24, as Env::init_sr(48000) */
@@ -32,7 +34,9 @@ void dx7_egs_init(dx7_env_t *e, const uint8_t rates[4], const uint8_t levels[4],
 void dx7_egs_keyup(dx7_env_t *e);
 int32_t dx7_egs_sample(dx7_env_t *e);
 
-/* the amplitude modulation: pt = the CPU's (uint32)exp(sensamp / 262144 * 0.07 + 12.2) or 0 for AMS 0 */
+/* the amplitude modulation: pt = the CPU's (uint32)exp(sensamp / 262144 * 0.07 + 12.2) or 0 for AMS 0.
+   pt goes up to ~17.5 M > 2^24 (AMS 3, full depth): the level can go a little below 0 (signed), the gain above
+   16384 (to ~17100: 15 bits; the operator kernel takes it as it is, no clamp, as Dexed). */
 static inline int32_t dx7_egs_am(int32_t level, uint32_t pt)
 {
 	if (!pt) return level;
