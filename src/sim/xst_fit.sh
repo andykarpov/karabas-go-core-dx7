@@ -20,6 +20,7 @@ declare -A FILES=(
 TOPS=("$@")
 [ ${#TOPS[@]} -eq 0 ] && TOPS=(dx7_op_kernel ops_engine egs_engine reverb dx7_freqlut)
 
+FAILED=0
 mkdir -p "$OUT"
 for top in "${TOPS[@]}"; do
   echo "JOB-STAGE: $top"
@@ -47,7 +48,7 @@ run
 -use_dsp48 Auto
 -register_balancing No
 XST
-  (cd "$w" && set +u && source "$ISE_SETTINGS" > /dev/null && nice -n 19 xst -intstyle silent -ifn "$top.xst" -ofn "$top.syr" > xst.log 2>&1) || { echo "$top: XST FAILED (see $w/$top.syr)"; continue; }
+  (cd "$w" && set +u && source "$ISE_SETTINGS" > /dev/null && nice -n 19 xst -intstyle silent -ifn "$top.xst" -ofn "$top.syr" > xst.log 2>&1) || { echo "$top: XST FAILED (see $w/$top.syr)"; FAILED=1; continue; }
 done
 
 {
@@ -63,3 +64,4 @@ done
     printf '%-14s %8s %8s %8s %6s %10s\n' "$top" "${lut:-?}" "${ff:-?}" "${bram:-0}" "${dsp:-0}" "${fmax:-?}"
   done
 } | tee "$OUT/summary.txt"
+exit $FAILED
