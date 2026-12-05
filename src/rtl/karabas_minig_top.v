@@ -19,7 +19,7 @@
  the peaks of the mix to the mcu (AUX), MIDI_TX = the DIN MIDI out of the firmware (MMIO MIDI_OUT), FT_CLK_OUT 8.33 MHz.
  A synth has no tape: TAPE_OUT 0, no tape monitor.
 
- Soft switches (the index of the item in the osd of core.json): 0 Reset.
+ Soft switches (the index of the item in the osd of core.json): 0 Reset, 1 MIDI thru (MIDI_TX + the ADC in the mix).
 */
 
 module karabas_minig_top (
@@ -122,7 +122,9 @@ assign UART_TX = 1'bz;
 assign UART_CTS = 1'bz;
 
 assign TAPE_OUT = 1'b0;
-assign MIDI_TX = midi_tx;
+// MIDI thru (OSD item 1): MIDI_TX plays the SAM2695 and its sound (through the ADC) is mixed; off: both silent
+wire midi_thru;
+assign MIDI_TX = midi_thru ? midi_tx : 1'b1;
 
 // FLASH_CS_N (T3) is the SDRAM /CS of Mini G2 (rev G: tied low on the board): always selected
 assign FLASH_CS_N = 1'b0;
@@ -273,6 +275,7 @@ assign SD_DI = spi_mosi;
 assign SD_CLK = spi_sck;
 
 wire sw_reset = sw[0*8];
+assign midi_thru = sw[1*8];
 
 // ------------------------------------------------------------------ the SoC
 
@@ -359,7 +362,7 @@ dx7_audio audio (
 	.adc_bck(ADC_BCK),
 	.adc_lrck(ADC_LRCK),
 	.adc_dout(ADC_DOUT),
-	.adc_gain(3'd0),     // the ADC is not mixed (user 2026-12-02: a hum from it / the FT812); it is clocked and read
+	.adc_gain(midi_thru ? 3'd4 : 3'd0),   // x2 with MIDI thru (the SAM2695 is quiet), else not mixed (a hum, 2026-12-02)
 	.pcm_l(pcm_l), .pcm_r(pcm_r), .pcm_t(pcm_t),
 	.snd_l(snd_l),
 	.snd_r(snd_r)

@@ -19,6 +19,7 @@ module dx7_tb (
 	output wire midi_in_ready,
 	output wire [7:0] con_out_data,
 	output wire con_out_wr,
+	input wire [31:0] sw,                    // the OSD switches (kg_mcu2 SW)
 	output wire midi_tx,                     // the DIN MIDI out (31250 baud)
 	output wire [7:0] midi_usb_data,         // MIDI out to the mcu (kg_mcu2 PORT 2: USB MIDI)
 	output wire midi_usb_wr,
@@ -85,7 +86,7 @@ always @(posedge clk_pix)
 dx7_soc #(.SDRAM_INIT_CLOCKS(15'd100)) soc (
 	.clk(clk_sys), .reset(reset),
 	.ld_kind(2'd0), .ld_active(1'b0), .ld_addr(32'd0), .ld_data(8'd0), .ld_wr(1'b0), .ld_ready(),
-	.kbd(kbd), .kbd_wr(kbd_wr), .ms_x(ms_x), .ms_y(ms_y), .ms_z(ms_z), .ms_b(ms_b), .ms_wr(ms_wr), .sw(32'd0),
+	.kbd(kbd), .kbd_wr(kbd_wr), .ms_x(ms_x), .ms_y(ms_y), .ms_z(ms_z), .ms_b(ms_b), .ms_wr(ms_wr), .sw(sw),
 	.con_in_data(8'd0), .con_in_wr(1'b0), .con_in_ready(),
 	.midi_in_data(midi_in_data), .midi_in_wr(midi_in_wr), .midi_in_ready(midi_in_ready),
 	.con_out_data(con_out_data), .con_out_wr(con_out_wr), .con_out_full(1'b0),

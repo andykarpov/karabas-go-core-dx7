@@ -53,7 +53,7 @@ int main(void)
     gfx_rect(8, 8, SCR_W - 16, SCR_H - 16, C_FRAME);
     gfx_text(24, 20, "DX7 x8", C_ACCENT, C_PANEL, FONT_B);
     gfx_text(88, 20, "- F1 SoC check", C_TEXT, C_PANEL, FONT_N);
-    gfx_text(24, SCR_H - 32, "T: test tone on / off.  S: SysEx out.  MIDI in -> DIN out (thru).  Terminus 6x12: 0123456789 abcdef", C_DIM, C_PANEL, FONT_S);
+    gfx_text(24, SCR_H - 32, "T: test tone on / off.  S: SysEx out.  OSD MIDI thru: MIDI in -> SAM2695.  Terminus 6x12: 0123456789 abc", C_DIM, C_PANEL, FONT_S);
     cursor_arrow();
     kg_mouse_bounds(SCR_W, SCR_H);
 
@@ -85,7 +85,7 @@ int main(void)
             /* a SysEx goes back to the PC (the loop test of USB MIDI), the rest thru to MIDI_TX */
             if (b == 0xF0) in_sysex = 1;
             if (in_sysex) { kg_midi_out((uint8_t)b, KG_MIDI_USB); nsysex++; }
-            else kg_midi_out((uint8_t)b, KG_MIDI_DIN);
+            else if ((MMIO_SW >> 8) & 1) kg_midi_out((uint8_t)b, KG_MIDI_DIN);   /* OSD MIDI thru: to the SAM2695 */
             if (b == 0xF7 || (in_sysex && b >= 0x80 && b != 0xF0 && b < 0xF8)) in_sysex = 0;
             if (strlen(midi) >= sizeof midi - 3) memmove(midi, midi + 3, strlen(midi + 3) + 1);
             snprintf(midi + strlen(midi), 4, "%02x ", (unsigned)(b & 0xff));

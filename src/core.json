@@ -1,7 +1,7 @@
 {
     "id": "dx7",
     "name": "DX7 x8",
-    "build": "26120502",
+    "build": "26120503",
     "visible": true,
     "type": "osd",
     "order": 32,
@@ -15,17 +15,17 @@
     "boards": {
         "go": {
             "link": 2,
-            "build": "26120502",
+            "build": "26120503",
             "bitstream": "karabas_go.bin"
         },
         "mini": {
             "link": 2,
-            "build": "26120502",
+            "build": "26120503",
             "bitstream": "karabas_mini.bin"
         },
         "minig": {
             "link": 2,
-            "build": "26120502",
+            "build": "26120503",
             "bitstream": "karabas_minig.bin"
         }
     },
@@ -34,6 +34,16 @@
             "type": "T",
             "name": "Reset",
             "index": 0
+        },
+        {
+            "type": "S",
+            "name": "MIDI thru",
+            "options": [
+                "Off",
+                "On"
+            ],
+            "default": 0,
+            "index": 1
         }
     ]
 }

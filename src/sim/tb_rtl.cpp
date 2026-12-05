@@ -16,6 +16,7 @@
 // usage: tb_rtl dx7.bin [--file name=path ...] [--max Mcycles] [--frames N] [--shot f.ppm] [--sram f.bin]
 //        [--mouse ...] [--key ...] [--board] [--sd img] [--sd-out img] [--sd-err N] [--sd-werr N] [--sd-die N] [--sd-nocrc]
 // --sd img: the SD2 card (sdcard.h, the same model as the ISS) at the SPI pins of the SoC.
+// --sw hex: the OSD switches (byte n = item n: 100 = MIDI thru on).
 // --midi "90,3c,64@frame ...": MIDI bytes (hex) from the frame on, as kg_mcu2 PORT 2 gives them (a byte per 64
 // clocks while midi_in_ready).
 // --wav f: the samples of the engine (pcm_l / pcm_r at each toggle of pcm_t), 16-bit stereo 48 kHz.
@@ -40,7 +41,7 @@ int main(int argc, char **argv) {
     uint64_t max_cycles = 100ull * 1000 * 1000;
     const char *shot = 0, *sram_path = 0;
     FILE *wav = 0; uint32_t wav_n = 0; int pcm_tp = 0;
-    uint32_t fb_pix = 0x4000;
+    uint32_t fb_pix = 0x4000, sw = 0;   // --sw hex: the OSD switches (byte n = item n)
     int io_log = 0;
     FILE *prof = 0;                       // --prof f: the last instruction fetch address every 256 clocks (prof.py)                       // --io N: print the first N MMIO accesses (not the console bytes)
     uint32_t last_iadr[16] = { 0 }; int li = 0;
@@ -62,6 +63,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--frames")) stop_frames = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--max")) max_cycles = strtoull(argv[++i], 0, 10) * 1000000ull;
         else if (!strcmp(argv[i], "--shot")) shot = argv[++i];
+        else if (!strcmp(argv[i], "--sw")) sw = strtoul(argv[++i], 0, 16);
         else if (!strcmp(argv[i], "--midi")) {
             char *e = argv[++i];
             while (*e) {
@@ -133,7 +135,7 @@ int main(int argc, char **argv) {
         t->sdr_dq_i = 0xdead;
         for (auto &r : rd) if (cyc == (uint64_t)r.at + 2) { uint16_t v; memcpy(&v, &sdram[r.addr * 2], 2); t->sdr_dq_i = v; }
         // input at the start of a frame (once each)
-        t->kbd_wr = 0; t->ms_wr = 0; t->midi_in_wr = 0;
+        t->kbd_wr = 0; t->ms_wr = 0; t->midi_in_wr = 0; t->sw = sw;
         if (midi_n < midi_q.size() && (cyc & 63) == 0 && t->midi_in_ready) { t->midi_in_data = midi_q[midi_n++]; t->midi_in_wr = 1; }
         if (frame_new) {
             frame_new = false;

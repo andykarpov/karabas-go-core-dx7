@@ -12,7 +12,7 @@ Mini (before rev.G): MCU_SCK not on a clock pin (no BUFG), 4 MCU_IO, sigma-delta
 Go: VGA 8:8:8 with V_CLK (inverted clk_pix) instead of HDMI (the 48 kHz sample clock of the voice engine stays),
   the FT812 off the video bus (FT_OE_N = 1), the MCU link on MCU_SPI_*, DAC_LRCK / DAC_MUTE, the floppy connector
   unused (its outputs 0), the SDRAM /CS hard wired (FLASH_CS_N = 1: the flash chip), no FT_CLK_OUT, no ADC.
-Both: the SAM2695 synth is held in reset (MIDI_RESET_N = 0, MIDI_CLK = 0): MIDI_TX = the DIN MIDI
+Both: the SAM2695 synth runs with MIDI thru only (MIDI_RESET_N, MIDI_CLK 12.288 MHz from a DCM_CLKGEN): MIDI_TX = the DIN MIDI
   out of the firmware, and on Mini G the firmware owns its reset.
 """
 import os
@@ -211,9 +211,17 @@ PCM_OUT = """	.din(DAC_DAT),
 def common(s):
     s = sub(s, "assign ESP32_SPI_CS_N = 1'b1;\n", "assign ESP_RESET_N = 1'bz;\nassign ESP_BOOT_N = 1'bz;\n", "ESP")
     s = sub(s, MCU_SCK_G, MCU_SCK_OLD, "MCU_SCK")
-    s = sub(s, "assign MIDI_TX = midi_tx;\n",
-            "assign MIDI_TX = midi_tx;\n// the SAM2695 synth: held in reset, no clock (the DX7 core plays itself)\n"
-            "assign MIDI_RESET_N = 1'b0;\nassign MIDI_CLK = 1'b0;\n", "MIDI")
+    s = sub(s, "assign MIDI_TX = midi_thru ? midi_tx : 1'b1;\n",
+            "assign MIDI_TX = midi_thru ? midi_tx : 1'b1;\n"
+            "// the SAM2695 synth: out of reset with MIDI thru, its clock 75 MHz x 29 / 177 = 12.288 MHz\n"
+            "assign MIDI_RESET_N = midi_thru;\n"
+            "wire midi_clk_fx, midi_clk;\n"
+            "DCM_CLKGEN #(.CLKIN_PERIOD(13.333), .CLKFX_MULTIPLY(29), .CLKFX_DIVIDE(177), .CLKFXDV_DIVIDE(2))\n"
+            "\tdcm_midi (.CLKIN(clk_sys), .RST(1'b0), .FREEZEDCM(1'b0), .PROGCLK(1'b0), .PROGDATA(1'b0), .PROGEN(1'b0),\n"
+            "\t.CLKFX(midi_clk_fx), .CLKFX180(), .CLKFXDV(), .LOCKED(), .PROGDONE(), .STATUS());\n"
+            "BUFG bufg_midi_clk (.I(midi_clk_fx), .O(midi_clk));\n"
+            "ODDR2 oddr_midi_clk (.Q(MIDI_CLK), .C0(midi_clk), .C1(~midi_clk), .CE(1'b1), .D0(1'b1), .D1(1'b0), .R(1'b0), .S(1'b0));\n",
+            "MIDI")
     return s
 
 
