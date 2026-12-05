@@ -27,8 +27,9 @@ int32_t dx7_mki_sin(uint32_t phase, uint32_t gain)
 	uint32_t phi = (phase >> 12) & 0xfff;
 	uint32_t ix = phi & 0x3ff;
 	uint32_t lg = (phi & 0x400) ? dx7_sin_log[ix ^ 0x3ff] : dx7_sin_log[ix];
-	uint32_t e = lg + gain;                     /* <= 10597 + 16384: 15 bits */
-	uint32_t r = (4096u + dx7_sin_exp[(e & 0x3ff) ^ 0x3ff]) >> (e >> 10);
+	uint32_t e = lg + gain;                     /* <= 10597 + 17100 for any real gain (Dexed's uint16 holds it) */
+	uint32_t sh = e >> 10;                      /* > 12: 0 (defined here for any 16-bit gain; the RTL does the same) */
+	uint32_t r = sh > 12 ? 0 : (4096u + dx7_sin_exp[(e & 0x3ff) ^ 0x3ff]) >> sh;
 	return (phi & 0x800) ? (int32_t)((uint32_t)(-(int32_t)r - 1) << 13) : (int32_t)(r << 13);
 }
 

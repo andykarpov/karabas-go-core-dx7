@@ -19,3 +19,11 @@ obj_rtl/tb_rtl: tb_rtl.cpp sdcard.h $(RTL)
 fatimg: fatimg.c ../fw/fatfs/ff.c ../fw/fatfs/ffunicode.c ../fw/fatfs/ffconf.h
 	$(CC) -O2 -I../fw/fatfs -o $@ fatimg.c ../fw/fatfs/ff.c ../fw/fatfs/ffunicode.c
 
+
+# Ф2: the RTL FM engine against its C model on a random command tape: obj_fm/tb_fm [samples] [seed]
+ENG := engine/dx7_eng.c engine/dx7_ops.c engine/dx7_egs.c engine/dx7_freq.c ../fw/dx7_note.c
+obj_fm/tb_fm: tb_fm.cpp ../rtl/dx7_fm.v ../rtl/dx7_fm_rom.v $(ENG) $(wildcard engine/*.h) ../fw/dx7_engine.h ../fw/dx7_note.h
+	nice -n 19 verilator --cc --exe --build -j 3 -O3 -Wno-fatal -Wno-lint -Wno-style \
+	  --top-module dx7_fm -Mdir obj_fm -o tb_fm -CFLAGS "-O2 -I$(CURDIR) -I$(CURDIR)/engine" \
+	  -MAKEFLAGS "OPT_FAST=-O3 OPT_SLOW=-O1" ../rtl/dx7_fm.v ../rtl/dx7_fm_rom.v tb_fm.cpp \
+	  $(addprefix $(CURDIR)/,$(ENG)) >obj_fm.log 2>&1 || { tail -20 obj_fm.log; exit 1; }

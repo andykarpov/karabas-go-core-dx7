@@ -27,7 +27,7 @@ typedef struct {
    6 feedback in, 7 feedback out */
 extern const uint8_t dx7_algo_flags[32][6];
 
-/* the operator kernel: phase 24 bits (bits 23..12 used), gain 0..16384 (attenuation) */
+/* the operator kernel: phase 24 bits (bits 23..12 used), gain 0..65535 (attenuation; Dexed's range ~0..17100) */
 int32_t dx7_mki_sin(uint32_t phase, uint32_t gain);
 
 /* one sample: freq = the phase increments (24 bits), gain = ENV_MAX - (level_in >> 14) of each operator,
