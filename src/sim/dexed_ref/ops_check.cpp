@@ -94,6 +94,7 @@ extern "C" {
 #include "../engine/dx7_ops.h"
 #include "../engine/dx7_egs.h"
 #include "../engine/dx7_freq.h"
+#include "../../fw/dx7_note.h"
 }
 #include <cmath>
 
@@ -224,6 +225,34 @@ static void random_patch(uint8_t *p) {
     p[155] = 0x3f;
 }
 
+// the firmware's note on (src/fw/dx7_note.c) against Dx7Note::init's own fields: every note and velocity
+static long note_check(const uint8_t *patch, long *n) {
+    long bad = 0;
+    Controllers ctrls;
+    ctrls.masterTune = 0;
+    alignas(Dx7Note) static unsigned char mem[sizeof(Dx7Note)];
+    memset(mem, 0, sizeof mem);
+    Dx7Note &dn = *new (mem) Dx7Note(std::make_shared<StdTuning>(), nullptr);
+    static const int ams_tab[4] = { 0, 4342338, 7171437, 16777216 };
+    for (int note = 0; note < 128; note++)
+        for (int vel = 0; vel < 128; vel += (note & 7) == 0 ? 1 : 9) {
+            dn.init(patch, note, vel, 1, &ctrls);
+            dx7_notecfg_t c;
+            dx7_note_setup(&c, patch, note, vel);
+            int ok = c.algo == dn.algorithm_ && c.fb_shift == dn.fb_shift_ && c.opswitch == dn.opSwitch_;
+            for (int op = 0; op < 6; op++) {
+                const dx7_opcfg_t &q = c.op[op];
+                for (int k = 0; k < 4; k++) ok &= q.rates[k] == dn.env_[op].rates_[k] && q.levels[k] == dn.env_[op].levels_[k];
+                ok &= q.outlevel == dn.env_[op].outlevel_ && q.rate_scaling == dn.env_[op].rate_scaling_;
+                ok &= q.basepitch == dn.basepitch_[op] && q.mode == dn.opMode[op] && ams_tab[q.ams] == (int)dn.ampmodsens_[op];
+            }
+            (*n)++;
+            if (!ok) { if (bad < 3) fprintf(stderr, "  note %d vel %d: mismatch\n", note, vel); bad++; }
+        }
+    dn.~Dx7Note();
+    return bad;
+}
+
 int main(int argc, char **argv) {
     if (N != 1) { fprintf(stderr, "build with N = 1\n"); return 2; }
     if (argc < 2) { fprintf(stderr, "usage: ops_check <bank.syx>... | ops_check --random <patches> <seed>\n"); return 2; }
@@ -240,6 +269,31 @@ int main(int argc, char **argv) {
         bad += fbad;
     }
     long frames = 48000, keyoff = 24000;
+    if (!strcmp(argv[1], "--notes")) {   // --notes <bank.syx>... : banks, then 5000 random patches
+        long n = 0, nb = 0;
+        for (int a = 2; a < argc; a++) {
+            FILE *f = fopen(argv[a], "rb");
+            if (!f) { perror(argv[a]); return 2; }
+            std::vector<uint8_t> b(8192);
+            size_t len = fread(b.data(), 1, b.size(), f);
+            fclose(f);
+            if (len != 4104) { fprintf(stderr, "%s: not a bank\n", argv[a]); return 2; }
+            for (int v = 0; v < 32; v++) {
+                uint8_t patch[156];
+                unpack(b.data() + 6 + v * 128, patch);
+                long e = note_check(patch, &n);
+                if (e) { nb += e; fprintf(stderr, "%s voice %d: %ld\n", argv[a], v, e); }
+            }
+        }
+        for (int k = 0; k < 5000; k++) {
+            uint8_t patch[156];
+            random_patch(patch);
+            long e = note_check(patch, &n);
+            if (e) { nb += e; fprintf(stderr, "random patch %d: %ld\n", k, e); }
+        }
+        printf("note_check: %ld note ons, %ld mismatches\n", n, nb);
+        return nb ? 1 : 0;
+    }
     if (!strcmp(argv[1], "--random") && argc == 4) {
         int np = atoi(argv[2]);
         rnd_state = (uint32_t)strtoul(argv[3], 0, 0) | 1;
