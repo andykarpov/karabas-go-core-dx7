@@ -418,13 +418,19 @@ always @(posedge clk_pix) begin
 end
 
 // ------------------------------------------------------------------ the PCM5102
-// At 48 kHz as the engine and HDMI: its own clock 75 MHz x 29 / 177 = 12.288 MHz (256 fs; 48000.6 Hz: a sample
-// repeats once in ~1.8 s). From clk_pix it ran at 48.83 kHz (25 MHz / 512): a sample repeated ~828 times a second,
-// sidebands on every note (heard on the board, 2026-12-05). The pair goes over by a toggle: taken at aud_stb, held
-// a whole sample, the DAC clock takes it after the synchronised toggle.
-wire clk_dac_fx, clk_dac;
-DCM_CLKGEN #(.CLKIN_PERIOD(13.333), .CLKFX_MULTIPLY(29), .CLKFX_DIVIDE(177), .CLKFXDV_DIVIDE(2))
-	dcm_dac (.CLKIN(clk_sys), .RST(1'b0), .FREEZEDCM(1'b0), .PROGCLK(1'b0), .PROGDATA(1'b0), .PROGEN(1'b0),
+// At exactly 48 kHz as the engine and HDMI (the same crystal): 12.288 MHz = 256 fs = 75 MHz x 512 / 3125, by two
+// DCM_CLKGEN (D <= 256): 75 x 32 / 25 = 96 MHz, 96 x 16 / 125 = 12.288 MHz. History (board, 2026-12-05): from
+// clk_pix the DAC ran at 48.83 kHz (25 MHz / 512): a sample repeated ~828 times a second, sidebands on every note;
+// one DCM (75 x 29 / 177 = 48000.6 Hz) left a click every ~1.8 s (a repeated sample, heard even on a sine).
+// The pair goes over by a toggle: taken at aud_stb, held a whole sample, the DAC clock takes it after the
+// synchronised toggle (the clocks are locked in frequency, not in phase).
+wire clk_dac96_fx, clk_dac96, clk_dac_fx, clk_dac;
+DCM_CLKGEN #(.CLKIN_PERIOD(13.333), .CLKFX_MULTIPLY(32), .CLKFX_DIVIDE(25), .CLKFXDV_DIVIDE(2))
+	dcm_dac96 (.CLKIN(clk_sys), .RST(1'b0), .FREEZEDCM(1'b0), .PROGCLK(1'b0), .PROGDATA(1'b0), .PROGEN(1'b0),
+	.CLKFX(clk_dac96_fx), .CLKFX180(), .CLKFXDV(), .LOCKED(), .PROGDONE(), .STATUS());
+BUFG bufg_dac96 (.I(clk_dac96_fx), .O(clk_dac96));
+DCM_CLKGEN #(.CLKIN_PERIOD(10.417), .CLKFX_MULTIPLY(16), .CLKFX_DIVIDE(125), .CLKFXDV_DIVIDE(2))
+	dcm_dac (.CLKIN(clk_dac96), .RST(1'b0), .FREEZEDCM(1'b0), .PROGCLK(1'b0), .PROGDATA(1'b0), .PROGEN(1'b0),
 	.CLKFX(clk_dac_fx), .CLKFX180(), .CLKFXDV(), .LOCKED(), .PROGDONE(), .STATUS());
 BUFG bufg_dac (.I(clk_dac_fx), .O(clk_dac));
 wire areset_dac;
