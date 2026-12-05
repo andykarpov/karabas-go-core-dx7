@@ -1,12 +1,19 @@
-/* Ф1: the SoC check of the DX7 core (docs/PLAN.md): the picture, the font, the palette, the hardware cursor, the
-   keyboard, the mouse, the USB MIDI input and the engine tick (an interrupt every 64 samples) with its test tone.
-   In the bench (ISS / Verilator, kg_bench) it draws a few frames, saves a shot and stops. */
+/* Ф2: the FM engine check of the DX7 core (docs/PLAN.md): one TG on all 128 voices of the engine plays from the
+   USB MIDI input; the voices come from the .syx banks on the SD card (/dx7, else the root; the ISS bench: its
+   file table), a bulk dump sent over MIDI (a bank in RAM) or a single voice dump; INIT VOICE without any.
+   Keys: Left / Right the voice, Up / Down the bank, Space a test note (C4), A all notes off, T the test tone.
+   The OSD "MIDI thru" sends the MIDI input to the SAM2695 too (Ф1). This is a check screen, not the UI of Ф4.
+   In the bench (ISS / Verilator, kg_bench) it plays a note of the first bank (or INIT VOICE), saves a shot and
+   stops: the ISS --wav has the sound. */
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
+#include <dirent.h>
 #include "kg_plat.h"
 #include "gfx.h"
 #include "mmio.h"
 #include "dx7_engine.h"
+#include "dx7_tg.h"
 
 enum { C_BG, C_PANEL, C_TEXT, C_DIM, C_ACCENT, C_FRAME, C_OK };
 static const uint32_t pal[] = { 0x101418, 0x1e252c, 0xd8dee4, 0x7c8894, 0xf0a030, 0x3a4652, 0x60c060 };
@@ -16,103 +23,245 @@ void kg_audio_irq(void) { DX7E(DX7E_ACK_OFS) = 0; ticks++; kg_midi_drain(); kg_m
 
 static void irq_on(void)
 {
-    __asm__ volatile ("csrw 0xBC0, %0" :: "r"(1u));    /* the external mask: interrupt 0 = the engine */
-    __asm__ volatile ("csrs mie, %0" :: "r"(0x800u));  /* mie.MEIE */
-    __asm__ volatile ("csrsi mstatus, 8");             /* mstatus.MIE */
+	__asm__ volatile ("csrw 0xBC0, %0" :: "r"(1u));    /* the external mask: interrupt 0 = the engine */
+	__asm__ volatile ("csrs mie, %0" :: "r"(0x800u));  /* mie.MEIE */
+	__asm__ volatile ("csrsi mstatus, 8");             /* mstatus.MIE */
 }
 
 /* an arrow: 2 bits a pixel, word 2 row + half (16 pixels each), pixel 0 in bits 1..0 (1 black, 2 white) */
 static void cursor_arrow(void)
 {
-    static const char *a[] = {
-        "B", "BB", "BWB", "BWWB", "BWWWB", "BWWWWB", "BWWWWWB", "BWWWWWWB", "BWWWWWWWB", "BWWWWWWWWB",
-        "BWWWWWBBBB", "BWWBWWB", "BWB BWWB", "BB  BWWB", "B    BWWB", "     BWWB", "      BB", 0 };
-    uint32_t bits[64];
-    memset(bits, 0, sizeof bits);
-    for (int y = 0; a[y]; y++)
-        for (int x = 0; a[y][x]; x++)
-        {
-            const uint32_t v = a[y][x] == 'B' ? 1 : a[y][x] == 'W' ? 2 : 0;
-            bits[2 * y + x / 16] |= v << (2 * (x % 16));
-        }
-    kg_cursor_image(bits);
+	static const char *a[] = {
+		"B", "BB", "BWB", "BWWB", "BWWWB", "BWWWWB", "BWWWWWB", "BWWWWWWB", "BWWWWWWWB", "BWWWWWWWWB",
+		"BWWWWWBBBB", "BWWBWWB", "BWB BWWB", "BB  BWWB", "B    BWWB", "     BWWB", "      BB", 0 };
+	uint32_t bits[64];
+	memset(bits, 0, sizeof bits);
+	for (int y = 0; a[y]; y++)
+		for (int x = 0; a[y][x]; x++) {
+			const uint32_t v = a[y][x] == 'B' ? 1 : a[y][x] == 'W' ? 2 : 0;
+			bits[2 * y + x / 16] |= v << (2 * (x % 16));
+		}
+	kg_cursor_image(bits);
 }
 
+/* a row is drawn only when its text changes: a redraw every frame tears (the beam meets the half drawn row) */
 static void row(int y, const char *label, const char *val)
 {
-    gfx_fill(160, y, SCR_W - 176, 16, C_PANEL);
-    gfx_text(24, y, label, C_DIM, C_PANEL, FONT_N);
-    gfx_text(160, y, val, C_TEXT, C_PANEL, FONT_N);
+	static char last[24][96];
+	char *l = last[(y / 20) % 24];
+	if (!strncmp(l, val, sizeof last[0] - 1) && l[sizeof last[0] - 1] == 1) return;
+	strncpy(l, val, sizeof last[0] - 1);
+	l[sizeof last[0] - 1] = 1;
+	gfx_fill(160, y, SCR_W - 176, 16, C_PANEL);
+	gfx_text(24, y, label, C_DIM, C_PANEL, FONT_N);
+	gfx_text(160, y, val, C_TEXT, C_PANEL, FONT_N);
+}
+
+/* ------------------------------------------------------------------ banks */
+#define MAXB 64
+static char bdir[16];
+static char bname[MAXB][40];
+static int nb, cur_b = -1, cur_v;          /* cur_b: -1 INIT VOICE, nb: the MIDI bank in RAM */
+static uint8_t bank[4104];
+static int bank_len;
+static uint8_t midi_bank[4104];
+static int midi_bank_ok;
+static dx7_tg_t tg;
+static char status[64] = "";
+
+static int is_syx(const char *n)
+{
+	size_t l = strlen(n);
+	return l > 4 && !strcasecmp(n + l - 4, ".syx");
+}
+
+static void scan_banks(void)
+{
+	static const char *dirs[] = { "/dx7", "/DX7", ".", 0 };
+	nb = 0;
+	for (int d = 0; dirs[d] && nb == 0; d++) {
+		DIR *dp = opendir(dirs[d]);
+		if (!dp) continue;
+		struct dirent *e;
+		while ((e = readdir(dp)) && nb < MAXB)
+			if (is_syx(e->d_name) && strlen(e->d_name) < sizeof bname[0]) strcpy(bname[nb++], e->d_name);
+		closedir(dp);
+		snprintf(bdir, sizeof bdir, "%s", dirs[d]);
+	}
+}
+
+static int load_bank(int b)
+{
+	bank_len = 0;
+	if (b == nb) { if (!midi_bank_ok) return -1; memcpy(bank, midi_bank, 4104); bank_len = 4104; return 0; }
+	char path[80];
+	snprintf(path, sizeof path, "%s/%s", bdir, bname[b]);
+	FILE *f = fopen(path, "rb");
+	if (!f) { snprintf(status, sizeof status, "cannot open %s", path); return -1; }
+	bank_len = (int)fread(bank, 1, sizeof bank, f);
+	fclose(f);
+	if (bank_len != 4104 && bank_len != 4096) { snprintf(status, sizeof status, "%s: %d bytes, not a bank", bname[b], bank_len); bank_len = 0; return -1; }
+	return 0;
+}
+
+static void select_voice(void)
+{
+	uint8_t p[156];
+	if (cur_b < 0 || !bank_len || dx7_bank_unpack(bank, bank_len, cur_v, p) < 0) memcpy(p, dx7_init_voice, 156);
+	dx7_tg_patch(&tg, p);
+}
+
+static void select_bank(int b)
+{
+	const int last = midi_bank_ok ? nb : nb - 1;
+	if (b < -1) b = last;
+	if (b > last) b = -1;
+	cur_b = b;
+	if (b >= 0 && load_bank(b) < 0) cur_b = -1;
+	select_voice();
+}
+
+/* ------------------------------------------------------------------ MIDI in */
+static uint8_t sx[4200];
+static int sx_n, in_sx;
+static uint8_t msg[3];
+static int msg_n, msg_need;
+static unsigned nmidi, nnotes, nsx;
+
+static void sysex_done(void)
+{
+	nsx++;
+	/* a 32 voice bulk dump: F0 43 0n 09 20 00 <4096> sum F7 */
+	if (sx_n == 4104 && sx[1] == 0x43 && sx[3] == 0x09) {
+		memcpy(midi_bank, sx, 4104); midi_bank_ok = 1;
+		snprintf(status, sizeof status, "bulk dump in: the MIDI bank");
+		select_bank(nb);
+	/* a single voice: F0 43 0n 00 01 1B <155> sum F7 (VCED: the unpacked order) */
+	} else if (sx_n == 163 && sx[1] == 0x43 && sx[3] == 0x00) {
+		uint8_t p[156];
+		memcpy(p, sx + 6, 155); p[155] = 0x3F;
+		dx7_tg_patch(&tg, p);
+		snprintf(status, sizeof status, "single voice in");
+	}
+}
+
+static void midi_byte(uint8_t b)
+{
+	nmidi++;
+	if ((MMIO_SW >> 8) & 1) kg_midi_out(b, KG_MIDI_DIN);   /* OSD MIDI thru: to the SAM2695 */
+	if (b >= 0xF8) return;                                  /* real time */
+	if (b == 0xF0) { in_sx = 1; sx_n = 0; }
+	if (in_sx) {
+		if (sx_n < (int)sizeof sx) sx[sx_n++] = b;
+		if (b == 0xF7) { in_sx = 0; sysex_done(); return; }
+		if (b < 0x80 || b == 0xF0) return;
+		in_sx = 0;   /* a status byte ends a broken SysEx: handle it below */
+	}
+	if (b >= 0x80) {
+		msg[0] = b; msg_n = 1;
+		msg_need = (b >= 0xF0) ? 0 : ((b & 0xE0) == 0xC0) ? 2 : 3;
+		return;
+	}
+	if (!msg_need) return;
+	msg[msg_n++] = b;
+	if (msg_n < msg_need) return;
+	if ((msg[0] & 0xF0) == 0xC0) { cur_v = msg[1] & 31; select_voice(); }
+	else if ((msg[0] & 0xF0) != 0xD0) { if ((msg[0] & 0xF0) == 0x90 && msg[2]) nnotes++; dx7_tg_midi(&tg, msg, msg_n); }
+	msg_n = 1;   /* running status */
 }
 
 int main(void)
 {
-    for (unsigned i = 0; i < sizeof pal / sizeof pal[0]; i++) kg_palette((int)i, pal[i]);
-    gfx_fill(0, 0, SCR_W, SCR_H, C_BG);
-    gfx_fill(8, 8, SCR_W - 16, SCR_H - 16, C_PANEL);
-    gfx_rect(8, 8, SCR_W - 16, SCR_H - 16, C_FRAME);
-    gfx_text(24, 20, "DX7 x8", C_ACCENT, C_PANEL, FONT_B);
-    gfx_text(88, 20, "- F1 SoC check", C_TEXT, C_PANEL, FONT_N);
-    gfx_text(24, SCR_H - 32, "T: test tone on / off.  S: SysEx out.  OSD MIDI thru: MIDI in -> SAM2695.  Terminus 6x12: 0123456789 abc", C_DIM, C_PANEL, FONT_S);
-    cursor_arrow();
-    kg_mouse_bounds(SCR_W, SCR_H);
+	for (unsigned i = 0; i < sizeof pal / sizeof pal[0]; i++) kg_palette((int)i, pal[i]);
+	gfx_fill(0, 0, SCR_W, SCR_H, C_BG);
+	gfx_fill(8, 8, SCR_W - 16, SCR_H - 16, C_PANEL);
+	gfx_rect(8, 8, SCR_W - 16, SCR_H - 16, C_FRAME);
+	gfx_text(24, 20, "DX7 x8", C_ACCENT, C_PANEL, FONT_B);
+	gfx_text(88, 20, "- F2 engine check", C_TEXT, C_PANEL, FONT_N);
+	gfx_text(24, SCR_H - 44, "Left / Right: voice   Up / Down: bank   Space: note C4   A: all off   T: test tone   - / =: mix", C_DIM, C_PANEL, FONT_S);
+	gfx_text(24, SCR_H - 30, "MIDI in: notes, program change, pitch bend, sustain; SysEx: a 32-voice bank or one voice", C_DIM, C_PANEL, FONT_S);
+	cursor_arrow();
+	kg_mouse_bounds(SCR_W, SCR_H);
 
-    const int bench = kg_bench();
-    uint32_t ctrl = DX7E_RUN | (bench ? DX7E_TONE : 0);
-    DX7E(DX7E_TICK_OFS) = 64;
-    DX7E(DX7E_CTRL_OFS) = ctrl;
-    irq_on();
+	const int bench = kg_bench();
+	uint32_t ctrl = DX7E_RUN;
+	DX7E(DX7E_TICK_OFS) = 64;
+	int mix = 3;
+	DX7E(DX7E_MIX_OFS) = (uint32_t)mix;
+	DX7E(DX7E_CTRL_OFS) = ctrl;
+	irq_on();
 
-    char midi[3 * 16 + 1] = "", buf[96], keyl[48] = "-";
-    unsigned nmidi = 0, nsysex = 0, in_sysex = 0;
-    for (uint32_t frame = 0;; frame++)
-    {
-        kg_input_poll();
-        kg_key_t k;
-        while (kg_key_get(&k))
-        {
-            if (k.type == KG_KEY_DOWN && (k.ch == 't' || k.ch == 'T')) { ctrl ^= DX7E_TONE; DX7E(DX7E_CTRL_OFS) = ctrl; }
-            if (k.type == KG_KEY_DOWN && (k.ch == 's' || k.ch == 'S'))
-            {   /* a SysEx to both outs: the DX7 voice dump request of channel 1 */
-                static const uint8_t sx[] = { 0xF0, 0x43, 0x20, 0x00, 0xF7 };
-                for (unsigned i = 0; i < sizeof sx; i++) kg_midi_out(sx[i], KG_MIDI_DIN | KG_MIDI_USB);
-            }
-            snprintf(keyl, sizeof keyl, "%s usage %02x mods %02x '%c'", k.type == KG_KEY_UP ? "up" : k.type == KG_KEY_REPEAT ? "rep" : "down",
-                     k.usage, k.mods, k.ch ? k.ch : ' ');
-        }
-        for (int b; (b = kg_midi_in()) >= 0; nmidi++)
-        {
-            /* a SysEx goes back to the PC (the loop test of USB MIDI), the rest thru to MIDI_TX */
-            if (b == 0xF0) in_sysex = 1;
-            if (in_sysex) { kg_midi_out((uint8_t)b, KG_MIDI_USB); nsysex++; }
-            else if ((MMIO_SW >> 8) & 1) kg_midi_out((uint8_t)b, KG_MIDI_DIN);   /* OSD MIDI thru: to the SAM2695 */
-            if (b == 0xF7 || (in_sysex && b >= 0x80 && b != 0xF0 && b < 0xF8)) in_sysex = 0;
-            if (strlen(midi) >= sizeof midi - 3) memmove(midi, midi + 3, strlen(midi + 3) + 1);
-            snprintf(midi + strlen(midi), 4, "%02x ", (unsigned)(b & 0xff));
-        }
-        const kg_mouse_t *m = kg_mouse();
-        kg_cursor_at(m->x, m->y, 1);
+	dx7_tg_init(&tg, 0, 0, 128);
+	scan_banks();
+	select_bank(nb ? 0 : -1);
 
-        const uint32_t smp = DX7E(DX7E_SMP_OFS), late = DX7E(DX7E_LATE_OFS);
-        snprintf(buf, sizeof buf, "%lu (%lu ticks of 64, late %lu)", (unsigned long)smp, (unsigned long)ticks, (unsigned long)late);
-        row(60, "engine", buf);
-        row(80, "test tone", (ctrl & DX7E_TONE) ? "on (750 Hz square)" : "off");
-        snprintf(buf, sizeof buf, "x %d y %d buttons %lu wheel %d", m->x, m->y, (unsigned long)m->buttons, m->wheel);
-        row(100, "mouse", buf);
-        row(120, "key", keyl);
-        snprintf(buf, sizeof buf, "%u bytes, SysEx %u (echo to USB), lost in %lu out %lu", nmidi, nsysex, (unsigned long)kg_midi_lost(), (unsigned long)kg_midi_out_lost());
-        row(140, "MIDI in", buf);
-        row(160, "", midi[0] ? midi : "-");
-        snprintf(buf, sizeof buf, "%lu", (unsigned long)frame);
-        row(180, "frame", buf);
+	char buf[96];
+	int test_note = 0;
+	for (uint32_t frame = 0;; frame++) {
+		kg_input_poll();
+		kg_key_t k;
+		while (kg_key_get(&k)) {
+			if (k.type == KG_KEY_UP) continue;
+			switch (k.usage) {
+			case 0x4F: cur_v = (cur_v + 1) & 31; select_voice(); break;     /* Right */
+			case 0x50: cur_v = (cur_v + 31) & 31; select_voice(); break;    /* Left */
+			case 0x52: select_bank(cur_b - 1); break;                       /* Up */
+			case 0x51: select_bank(cur_b + 1); break;                       /* Down */
+			default:
+				if (k.type != KG_KEY_DOWN) break;
+				if (k.ch == 't' || k.ch == 'T') { ctrl ^= DX7E_TONE; DX7E(DX7E_CTRL_OFS) = ctrl; }
+				if (k.ch == 'a' || k.ch == 'A') dx7_tg_all_off(&tg);
+				if (k.ch == '-' && mix < 7) DX7E(DX7E_MIX_OFS) = (uint32_t)++mix;   /* quieter */
+				if (k.ch == '=' && mix > 0) DX7E(DX7E_MIX_OFS) = (uint32_t)--mix;   /* louder (0: Dexed's level) */
+				if (k.ch == ' ') {
+					uint8_t m[3] = { (uint8_t)(test_note ? 0x80 : 0x90), 60, 100 };
+					test_note = !test_note;
+					dx7_tg_midi(&tg, m, 3);
+				}
+				break;
+			}
+		}
+		for (int b; (b = kg_midi_in()) >= 0; ) midi_byte((uint8_t)b);
+		const kg_mouse_t *m = kg_mouse();
+		kg_cursor_at(m->x, m->y, 1);
 
-        if (bench && frame == 3)
-        {
-            kg_shot("f1");
-            printf("F1 frames %lu samples %lu ticks %lu late %lu\n", (unsigned long)frame + 1, (unsigned long)smp,
-                   (unsigned long)ticks, (unsigned long)late);
-            kg_exit(0);
-        }
-        kg_vsync();
-    }
+		if (bench) {
+			/* a chord of 0.5 s, then its release */
+			static const uint8_t keys[] = { 48, 60, 64, 67 };
+			for (unsigned i = 0; i < sizeof keys; i++) {
+				uint8_t on[3] = { 0x90, keys[i], 100 }, off[3] = { 0x80, keys[i], 0 };
+				if (frame == 1) dx7_tg_midi(&tg, on, 3);
+				if (frame == 31) dx7_tg_midi(&tg, off, 3);
+			}
+		}
+
+		char name[11];
+		dx7_voice_name(tg.patch, name);
+		if (cur_b < 0) snprintf(buf, sizeof buf, "INIT VOICE (%d banks in %s)", nb, nb ? bdir : "-");
+		else if (cur_b == nb) snprintf(buf, sizeof buf, "the MIDI bulk dump");
+		else snprintf(buf, sizeof buf, "%d / %d  %s/%s", cur_b + 1, nb, bdir, bname[cur_b]);
+		row(60, "bank", buf);
+		snprintf(buf, sizeof buf, "%2d  %s  algorithm %d  feedback %d", cur_v + 1, name, tg.patch[134] + 1, tg.patch[135]);
+		row(80, "voice", buf);
+		snprintf(buf, sizeof buf, "%d keys, %lu stolen, bend %d%s", dx7_tg_active(&tg), (unsigned long)tg.steals, tg.bend, tg.sustain ? ", sustain" : "");
+		row(100, "notes", buf);
+		const uint32_t st = DX7E(DX7E_FMST_OFS), smp = DX7E(DX7E_SMP_OFS);
+		snprintf(buf, sizeof buf, "queue %lu free, %lu lost, %lu late; %lu ticks", (unsigned long)DX7E(DX7E_CFREE_OFS),
+		         (unsigned long)(st & 0xffff), (unsigned long)(st >> 16), (unsigned long)ticks);
+		row(120, "engine", buf);
+		snprintf(buf, sizeof buf, "%u bytes, %u notes, %u SysEx, lost %lu", nmidi, nnotes, nsx, (unsigned long)kg_midi_lost());
+		row(140, "MIDI in", buf);
+		row(160, "test tone", (ctrl & DX7E_TONE) ? "on (750 Hz square)" : "off");
+		snprintf(buf, sizeof buf, "voice sum >> %d   (- / =; 0 = Dexed's level, may clip)", mix);
+		row(200, "mix", buf);
+		row(180, "status", status[0] ? status : "-");
+
+		if (bench && frame == 3) kg_shot("f2");
+		if (bench && frame == 60) {
+			printf("F2 frames %lu samples %lu ticks %lu banks %d voice '%s' queue lost %lu\n", (unsigned long)frame + 1,
+			       (unsigned long)smp, (unsigned long)ticks, nb, name, (unsigned long)(st & 0xffff));
+			kg_exit(0);
+		}
+		kg_vsync();
+	}
 }

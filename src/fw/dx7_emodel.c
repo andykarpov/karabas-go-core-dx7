@@ -1,7 +1,14 @@
-/* The model of src/rtl/dx7_engine.v for the ISS (src/sim/iss.cpp): the same registers, the tick, the test tone. */
+/* The model of src/rtl/dx7_engine.v for the ISS (src/sim/iss.cpp): the same registers, the tick, the test tone,
+   and the FM engine (Ф2): its C model src/sim/engine/dx7_eng.c (bit for bit with dx7_fm.v), the queue included. */
 #include <stdio.h>
 #include <stdint.h>
 #include "dx7_engine.h"
+#include "../sim/engine/dx7_eng.h"
+
+static dx7_eng_t eng;
+static int eng_up;
+static uint32_t cadr;
+static uint32_t peak;
 
 static uint32_t run, tone, pending, tick_len = 64, tick_cnt, late, nsmp, ph;
 static FILE *wav;
@@ -10,7 +17,10 @@ static uint32_t wav_n;
 void dx7e_strobe(void)
 {
     nsmp++;
-    const int16_t s = tone ? ((ph & 32) ? -2048 : 2048) : 0;
+    if (!eng_up) { dx7_eng_reset(&eng); eng_up = 1; }
+    const int16_t fm = dx7_eng_sample(&eng);
+    const int16_t s = tone ? ((ph & 32) ? -2048 : 2048) : fm;
+    if ((uint32_t)(fm < 0 ? -fm : fm) > peak) peak = (uint32_t)(fm < 0 ? -fm : fm);
     ph = (ph + 1) & 63;
     if (wav) { int16_t w[2] = { s, s }; fwrite(w, 2, 2, wav); wav_n++; }
     if (run)
@@ -26,6 +36,8 @@ uint32_t dx7e_read(uint32_t o)
     case DX7E_LATE_OFS: return late;
     case DX7E_SMP_OFS: return nsmp;
     case DX7E_STAT_OFS: return (run << 2) | (uint32_t)dx7e_irq();
+    case DX7E_CFREE_OFS: return eng_up ? (uint32_t)dx7_eng_free(&eng) : 512;
+    case DX7E_FMST_OFS: return eng.q_lost & 0xffff;
     }
     return 0;
 }
@@ -39,6 +51,14 @@ void dx7e_write(uint32_t o, uint32_t v)
         break;
     case DX7E_TICK_OFS: tick_len = (v & 0xffff) ? (v & 0xffff) : 1; break;
     case DX7E_ACK_OFS: pending = 0; break;
+    case DX7E_CADR_OFS: cadr = v & 0x3fff; break;
+    case DX7E_CDAT_OFS:
+    case DX7E_CFREE_OFS:
+        if (!eng_up) { dx7_eng_reset(&eng); eng_up = 1; }
+        if (o == DX7E_CFREE_OFS) dx7_eng_push(&eng, DX7C_COMMIT, 0);
+        else { dx7_eng_push(&eng, cadr, v); cadr = (cadr + 1) & 0x3fff; }
+        break;
+    case DX7E_MIX_OFS: if (!eng_up) { dx7_eng_reset(&eng); eng_up = 1; } eng.mix_shift = v & 7; break;
     }
 }
 int dx7e_irq(void) { return run && pending; }
@@ -53,7 +73,7 @@ void dx7e_wav(const char *path)
 }
 void dx7e_report(void)
 {
-    fprintf(stderr, "ENGINE samples %u late ticks %u\n", nsmp, late);
+    fprintf(stderr, "ENGINE samples %u late ticks %u, FM peak %u, queue lost %u\n", nsmp, late, peak, eng.q_lost);
     if (!wav) return;
     fseek(wav, 0, SEEK_SET);
     fwrite("RIFF", 1, 4, wav); wr32(36 + wav_n * 4); fwrite("WAVEfmt ", 1, 8, wav);

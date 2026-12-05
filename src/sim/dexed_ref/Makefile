@@ -9,6 +9,7 @@ dexed_ref: $(SRCS) stub/debugger/MemoryLogger.h stub/libMTSClient.h stub/Tunings
 	nice -n 19 $(CXX) $(CXXFLAGS) -o $@ $(SRCS)
 
 clean:
+	rm -f ops_check *.o
 	rm -f dexed_ref_n1
 	rm -f dexed_ref
 
@@ -26,4 +27,15 @@ $(N1)/stamp: $(DEX)/msfa/synth.h
 
 dexed_ref_n1: $(N1)/stamp dexed_ref.cpp mki_tu.cpp
 	nice -n 19 $(CXX) -O2 -std=c++17 -Istub -I$(N1) -I$(N1)/msfa -w -o $@ dexed_ref.cpp mki_tu.cpp \
+	  $(addprefix $(N1)/msfa/,dx7note.cc env.cc exp2.cc fm_core.cc fm_op_kernel.cc freqlut.cc lfo.cc pitchenv.cc sin.cc porta.cpp)
+
+# ops_check: the C model of the operators and envelopes against Dexed N = 1, bit for bit (src/sim/engine/dx7_ops.c)
+ENG = ../engine
+ops_check: $(N1)/stamp ops_check.cpp mki_tu.cpp $(ENG)/dx7_ops.c $(ENG)/dx7_ops.h $(ENG)/dx7_tables.h $(ENG)/dx7_egs.c $(ENG)/dx7_egs.h $(ENG)/dx7_egs_tab.h $(ENG)/dx7_freq.c $(ENG)/dx7_freq.h $(ENG)/dx7_freq_tab.h ../../fw/dx7_note.c ../../fw/dx7_note.h ../../fw/dx7_note_tab.h $(ENG)/dx7_eng.c $(ENG)/dx7_eng.h ../../fw/dx7_engine.h
+	nice -n 19 $(CC) -O2 -std=c99 -Wall -c -o ops_model.o $(ENG)/dx7_ops.c
+	nice -n 19 $(CC) -O2 -std=c99 -Wall -c -o egs_model.o $(ENG)/dx7_egs.c
+	nice -n 19 $(CC) -O2 -std=c99 -Wall -c -o freq_model.o $(ENG)/dx7_freq.c
+	nice -n 19 $(CC) -O2 -std=c99 -Wall -c -o note_fw.o ../../fw/dx7_note.c
+	nice -n 19 $(CC) -O2 -std=c99 -Wall -c -o eng_model.o $(ENG)/dx7_eng.c
+	nice -n 19 $(CXX) -O2 -std=c++17 -Dprivate=public -Istub -I$(N1) -I$(N1)/msfa -w -o $@ ops_check.cpp mki_tu.cpp ops_model.o egs_model.o freq_model.o note_fw.o eng_model.o \
 	  $(addprefix $(N1)/msfa/,dx7note.cc env.cc exp2.cc fm_core.cc fm_op_kernel.cc freqlut.cc lfo.cc pitchenv.cc sin.cc porta.cpp)
