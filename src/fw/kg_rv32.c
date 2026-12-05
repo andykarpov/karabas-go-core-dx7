@@ -66,9 +66,19 @@ int kg_midi_in(void)
 uint32_t kg_midi_lost(void) { return midi_lost; }
 
 void kg_midi_out(uint8_t b, unsigned to)
-{   /* STAT bit 3: the DIN fifo full (a byte = 320 us), bit 4: the mcu port full */
+{   /* STAT bit 3: the DIN fifo full (a byte = 320 us), bit 4: the mcu port full. The mcu reads PORT 2 only
+       with a firmware that has USB MIDI (karabas-go-firmware, "Karabas MIDI"): an older one never does, so a
+       full port is given up after 20 ms (and then at once, until it has room again) */
+    static int usb_dead;
     if (to & KG_MIDI_DIN) while (MMIO_STAT & 8) ;
-    if (to & KG_MIDI_USB) while (MMIO_STAT & 16) ;
+    if ((to & KG_MIDI_USB) && (MMIO_STAT & 16))
+    {
+        const uint64_t end = kg_time_us() + (usb_dead ? 0 : 20000);
+        while ((MMIO_STAT & 16) && kg_time_us() < end) ;
+        usb_dead = (MMIO_STAT & 16) != 0;
+        if (usb_dead) to &= ~(unsigned)KG_MIDI_USB;
+    }
+    else if (to & KG_MIDI_USB) usb_dead = 0;
     MMIO_MIDI_OUT = b | ((to & KG_MIDI_DIN) ? 0x100u : 0) | ((to & KG_MIDI_USB) ? 0x200u : 0);
 }
 
