@@ -1,0 +1,103 @@
+/* dx7_eng.c - see dx7_eng.h. */
+#include <string.h>
+#include "dx7_eng.h"
+#include "dx7_freq.h"
+#include "../../fw/dx7_engine.h"
+
+void dx7_eng_reset(dx7_eng_t *e)
+{
+	memset(e, 0, sizeof *e);
+	for (int v = 0; v < DX7_NV; v++) e->fb_shift[v] = DX7_FB_OFF;
+	for (int s = 0; s < 6 * DX7_NV; s++) e->env[s].ix = 4;   /* done: level 0, no step */
+	e->mix_shift = 3;
+}
+
+int dx7_eng_free(const dx7_eng_t *e) { return DX7_QLEN - e->q_n; }
+
+void dx7_eng_push(dx7_eng_t *e, uint32_t addr, uint32_t data)
+{
+	if (e->q_n == DX7_QLEN) { e->q_lost++; return; }
+	int i = (e->q_head + e->q_n) % DX7_QLEN;
+	e->q_addr[i] = (uint16_t)(addr & 0x3fff);
+	e->q_data[i] = data;
+	e->q_n++;
+	if ((addr & 0x3fff) == DX7C_COMMIT) e->q_commits++;
+}
+
+static void apply(dx7_eng_t *e, uint32_t a, uint32_t d)
+{
+	if (a < 0x0c00) {
+		int s = a >> 2;
+		dx7_env_t *v = &e->env[s];
+		switch (a & 3) {
+		case DX7C_RATES: for (int k = 0; k < 4; k++) v->rates[k] = (d >> (7 * k)) & 0x7f; break;
+		case DX7C_LEVELS: for (int k = 0; k < 4; k++) v->levels[k] = (d >> (7 * k)) & 0x7f; break;
+		case DX7C_MISC:
+			v->outlevel = d & 0x1fff; v->rate_scaling = (d >> 13) & 0x1f;
+			e->ams[s] = (d >> 18) & 3; e->mode[s] = (d >> 20) & 1; e->opon[s] = (d >> 21) & 1;
+			break;
+		default: e->basepitch[s] = (int32_t)d; break;
+		}
+	} else if (a >= 0x1000 && a < 0x1200) {
+		int v = (a >> 2) & 127;
+		switch (a & 3) {
+		case DX7C_VCFG: e->algo[v] = d & 31; e->fb_shift[v] = (d >> 5) & 31; e->tg[v] = (d >> 10) & 7; break;
+		case DX7C_PENV: e->penv[v] = (int32_t)d; break;
+		default: break;
+		}
+	} else if (a >= 0x1800 && a < 0x1840) {
+		int t = (a >> 3) & 7;
+		switch (a & 7) {
+		case DX7C_PBASE: e->pbase[t] = (int32_t)d; break;
+		case DX7C_LFOP: e->lfop[t] = (int32_t)d; break;
+		case 2: case 3: case 4: e->pt[t][(a & 7) - 2] = d & 0x1ffffff; break;
+		default: break;
+		}
+	} else if (a >= 0x2000 && a < 0x2100) {
+		int v = a & 127;
+		for (int op = 0; op < 6; op++) {
+			dx7_env_t *en = &e->env[op * DX7_NV + v];
+			if (a < 0x2080) dx7_egs_keyon(en); else dx7_egs_keyup(en);
+		}
+		if (a < 0x2080 && (d & 1)) {
+			dx7_voice_t *vs = &e->vs[v];
+			for (int op = 0; op < 6; op++) { vs->phase[op] = 0; vs->gain_out[op] = 0; }
+			vs->fb_y0 = vs->fb_y = 0;
+		}
+	}
+}
+
+int16_t dx7_eng_sample(dx7_eng_t *e)
+{
+	int32_t acc = 0;
+	for (int v = 0; v < DX7_NV; v++) {
+		uint32_t freq[6];
+		uint16_t gain[6];
+		int t = e->tg[v];
+		for (int op = 0; op < 6; op++) {
+			int s = op * DX7_NV + v;
+			int32_t level = dx7_egs_sample(&e->env[s]);
+			if (!e->opon[s]) level = 0;
+			else if (e->ams[s]) level = dx7_egs_am(level, e->pt[t][e->ams[s] - 1]);
+			gain[op] = dx7_egs_gain(level);
+			int32_t lf = e->basepitch[s] + e->pbase[t] + (e->mode[s] ? 0 : e->penv[v] + e->lfop[t]);
+			freq[op] = (uint32_t)dx7_freq_lookup(lf) & 0xffffff;
+		}
+		int32_t y = dx7_ops_sample(&e->vs[v], e->algo[v], e->fb_shift[v], freq, gain) >> 4;
+		int16_t s16 = y < -(1 << 24) ? -32768 : y >= (1 << 24) ? 32767 : (int16_t)(y >> 9);
+		e->vout[v] = s16;
+		acc += s16;
+	}
+	acc >>= e->mix_shift;
+	e->out = acc > 32767 ? 32767 : acc < -32768 ? -32768 : (int16_t)acc;
+	/* the batches committed by the end of the pass */
+	int k = e->q_commits;
+	while (k > 0 && e->q_n > 0) {
+		uint32_t a = e->q_addr[e->q_head], d = e->q_data[e->q_head];
+		e->q_head = (e->q_head + 1) % DX7_QLEN;
+		e->q_n--;
+		if (a == DX7C_COMMIT) { k--; e->q_commits--; continue; }
+		apply(e, a, d);
+	}
+	return e->out;
+}

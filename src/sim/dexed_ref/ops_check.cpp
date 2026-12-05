@@ -95,6 +95,8 @@ extern "C" {
 #include "../engine/dx7_egs.h"
 #include "../engine/dx7_freq.h"
 #include "../../fw/dx7_note.h"
+#include "../engine/dx7_eng.h"
+#include "../../fw/dx7_engine.h"
 }
 #include <cmath>
 
@@ -253,6 +255,100 @@ static long note_check(const uint8_t *patch, long *n) {
     return bad;
 }
 
+// the whole engine model (dx7_eng.c) through its command queue: the firmware's note on (dx7_note.c) as slot /
+// voice commands, the per-sample pitch (pitch EG + LFO, as Dx7Note::compute) and AM pt as commands one sample
+// ahead (a batch acts after the pass it was committed before); the voice's int16 against Dexed's (>> 4, clip,
+// >> 9), bit for bit, any patch (LFO too: the engine takes Dexed's own per-sample values)
+static void push_note(dx7_eng_t *e, int v, int t, const uint8_t *patch, int note, int vel, int sync) {
+    dx7_notecfg_t c;
+    dx7_note_setup(&c, patch, note, vel);
+    for (int op = 0; op < 6; op++) {
+        const dx7_opcfg_t &q = c.op[op];
+        int s = op * 128 + v;
+        uint32_t r = 0, l = 0;
+        for (int k = 0; k < 4; k++) { r |= (uint32_t)q.rates[k] << (7 * k); l |= (uint32_t)q.levels[k] << (7 * k); }
+        dx7_eng_push(e, DX7C_SLOT(s, DX7C_RATES), r);
+        dx7_eng_push(e, DX7C_SLOT(s, DX7C_LEVELS), l);
+        dx7_eng_push(e, DX7C_SLOT(s, DX7C_MISC), q.outlevel | (uint32_t)q.rate_scaling << 13 | (uint32_t)q.ams << 18
+                     | (uint32_t)q.mode << 20 | (uint32_t)((c.opswitch >> op) & 1) << 21);
+        dx7_eng_push(e, DX7C_SLOT(s, DX7C_PITCH), (uint32_t)q.basepitch);
+    }
+    dx7_eng_push(e, DX7C_VOICE(v, DX7C_VCFG), c.algo | (uint32_t)c.fb_shift << 5 | (uint32_t)t << 10);
+    dx7_eng_push(e, DX7C_KEYON(v), sync);
+}
+
+static long engine_patch(uint8_t *patch, const std::vector<Ev> &evs, long frames, long *samples, int v, int t) {
+    Controllers ctrls;
+    ctrls.masterTune = 0;
+    ctrls.pitch_cc = 0x2000; ctrls.pitch_range_up = 2; ctrls.pitch_range_dn = 2; ctrls.pitch_step = 0;
+    ctrls.modwheel_cc = ctrls.foot_cc = ctrls.breath_cc = ctrls.aftertouch_cc = 0;
+    ctrls.portamento_enable_cc = false; ctrls.portamento_cc = 0; ctrls.portamento_gliss_cc = false;
+    ctrls.refresh();
+    EngineMkI mki;
+    ctrls.core = &mki;
+    Lfo lfo;
+    lfo.reset(patch + 137);
+    lfo.keydown();
+    alignas(Dx7Note) static unsigned char mem[sizeof(Dx7Note)];
+    memset(mem, 0, sizeof mem);
+    Dx7Note &dn = *new (mem) Dx7Note(std::make_shared<StdTuning>(), nullptr);
+    dn.init(patch, evs[0].note, evs[0].vel, 1, &ctrls);
+    static dx7_eng_t eng;
+    dx7_eng_reset(&eng);
+    long bad = 0;
+    int16_t ref = 0;   // Dexed's sample i - 1: the engine's pass i gives it (batch i - 1 acts from pass i)
+    for (long i = 0; i <= frames; i++) {
+        if (i < frames) {
+            for (size_t k = 0; k < evs.size(); k++)
+                if (evs[k].at == i) {
+                    if (k == 0) push_note(&eng, v, t, patch, evs[0].note, evs[0].vel, 1);
+                    else if (evs[k].on) { dn.init(patch, evs[k].note, evs[k].vel, 1, &ctrls); push_note(&eng, v, t, patch, evs[k].note, evs[k].vel, 0); }
+                    else { dn.keyup(); dx7_eng_push(&eng, DX7C_KEYOFF(v), 0); }
+                }
+        }
+        int32_t lv = lfo.getsample(), ld = lfo.getdelay();
+        if (i < frames) {
+            // what Dx7Note::compute takes this sample: the pitch (a copy of the pitch EG gives its next value)
+            PitchEnv pe = dn.pitchenv_;
+            uint32_t pmd = dn.pitchmoddepth_ * ld;
+            int32_t senslfo = dn.pitchmodsens_ * (lv - (1 << 23));
+            int32_t pmod_1 = abs((int32_t)((((int64_t)pmd) * (int64_t)senslfo) >> 39));
+            int32_t pmod_2 = abs((int32_t)(((int64_t)ctrls.pitch_mod * (int64_t)senslfo) >> 14));
+            int32_t pitch_mod = std::max(pmod_1, pmod_2);
+            pitch_mod = pe.getsample() + (pitch_mod * (senslfo < 0 ? -1 : 1));
+            // the AM pt per AMS
+            uint32_t lfo_inv = (1 << 24) - lv;
+            uint32_t amod_1 = (uint32_t)(((int64_t)dn.ampmoddepth_ * (int64_t)ld) >> 8);
+            amod_1 = (uint32_t)(((int64_t)amod_1 * (int64_t)lfo_inv) >> 24);
+            uint32_t amod_2 = (uint32_t)(((int64_t)ctrls.amp_mod * (int64_t)lfo_inv) >> 7);
+            uint32_t amd = std::max(amod_1, amod_2);
+            amd = std::max((uint32_t)((1 << 24) - ((ctrls.eg_mod + 1) << 17)), amd);
+            static const uint32_t ams_tab[4] = { 0, 4342338, 7171437, 16777216 };
+            dx7_eng_push(&eng, DX7C_VOICE(v, DX7C_PENV), (uint32_t)pitch_mod);
+            for (int a = 1; a < 4; a++) {
+                uint32_t sensamp = (uint32_t)(((uint64_t)amd) * ((uint64_t)ams_tab[a]) >> 24);
+                dx7_eng_push(&eng, DX7C_TG(t, DX7C_PT1 + a - 1), (uint32_t)exp(((float)sensamp) / 262144 * 0.07 + 12.2));
+            }
+        }
+        dx7_eng_push(&eng, DX7C_COMMIT, 0);
+        dx7_eng_sample(&eng);
+        if (i > 0) {
+            if (eng.vout[v] != ref) { if (bad < 3) fprintf(stderr, "  sample %ld: dexed %d engine %d\n", i - 1, ref, eng.vout[v]); bad++; }
+            (*samples)++;
+        }
+        if (eng.q_lost) { fprintf(stderr, "queue overflow\n"); bad++; break; }
+        if (i < frames) {
+            AlignedBuf<int32_t, N> buf;
+            buf.get()[0] = 0;
+            dn.compute(buf.get(), lv, ld, &ctrls);
+            int32_t val = buf.get()[0] >> 4;
+            ref = val < -(1 << 24) ? -32768 : val >= (1 << 24) ? 32767 : (int16_t)(val >> 9);
+        }
+    }
+    dn.~Dx7Note();
+    return bad;
+}
+
 int main(int argc, char **argv) {
     if (N != 1) { fprintf(stderr, "build with N = 1\n"); return 2; }
     if (argc < 2) { fprintf(stderr, "usage: ops_check <bank.syx>... | ops_check --random <patches> <seed>\n"); return 2; }
@@ -293,6 +389,27 @@ int main(int argc, char **argv) {
         }
         printf("note_check: %ld note ons, %ld mismatches\n", n, nb);
         return nb ? 1 : 0;
+    }
+    if (!strcmp(argv[1], "--engine") && argc == 4) {   // --engine <patches> <seed>: random patches, any voice / TG
+        int np = atoi(argv[2]);
+        rnd_state = (uint32_t)strtoul(argv[3], 0, 0) | 1;
+        for (int k = 0; k < np; k++) {
+            uint8_t patch[156];
+            random_patch(patch);
+            long fr = 4800 + rr(24000);
+            std::vector<Ev> evs = { { 0, 1, 12 + rr(108), rr(128) } };
+            long tt = 0;
+            for (int e = 0, ne = rr(5); e < ne; e++) {
+                tt += 1 + (rr(4) ? rr(2000) : rr(12000));
+                if (tt >= fr) break;
+                evs.push_back({ tt, rr(3) != 0 ? (int)(evs.back().on == 0) : 1, 12 + rr(108), rr(128) });
+            }
+            long e = engine_patch(patch, evs, fr, &samples, rr(128), rr(8));
+            runs++;
+            if (e) { badruns++; bad += e; fprintf(stderr, "engine patch %d (algo %d fb %d): %ld\n", k, patch[134] + 1, patch[135], e); }
+        }
+        printf("engine_check: %ld random runs, %ld samples, %ld mismatching samples in %ld runs\n", runs, samples, bad, badruns);
+        return bad ? 1 : 0;
     }
     if (!strcmp(argv[1], "--random") && argc == 4) {
         int np = atoi(argv[2]);

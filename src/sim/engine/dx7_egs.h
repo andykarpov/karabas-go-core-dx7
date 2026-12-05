@@ -31,6 +31,7 @@ extern const int32_t dx7_egs_static_att[77];
 int dx7_egs_scaleoutlevel(int outlevel);
 
 void dx7_egs_init(dx7_env_t *e, const uint8_t rates[4], const uint8_t levels[4], int outlevel, int rate_scaling);
+void dx7_egs_keyon(dx7_env_t *e);   /* the state of dx7_egs_init with the configuration already there */
 void dx7_egs_keyup(dx7_env_t *e);
 int32_t dx7_egs_sample(dx7_env_t *e);
 

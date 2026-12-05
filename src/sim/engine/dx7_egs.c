@@ -54,6 +54,13 @@ void dx7_egs_init(dx7_env_t *e, const uint8_t rates[4], const uint8_t levels[4],
 	advance(e, 0);
 }
 
+void dx7_egs_keyon(dx7_env_t *e)
+{
+	e->level = 0;
+	e->down = 1;
+	advance(e, 0);
+}
+
 void dx7_egs_keyup(dx7_env_t *e)
 {
 	if (e->down) {

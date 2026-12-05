@@ -1,5 +1,5 @@
 /* The DX7 engine window (src/rtl/dx7_engine.v; the ISS runs the model dx7_emodel.c): 0x80001000..0x80002FFF.
-   Ф1: the tick (an interrupt every TICK samples of 48 kHz) and a test tone; the FM engine of Ф2 adds to this. */
+   Ф1: the tick (an interrupt every TICK samples of 48 kHz) and a test tone; Ф2: the FM engine (below). */
 #pragma once
 #include <stdint.h>
 
@@ -9,7 +9,31 @@
 #define DX7E_LATE_OFS  0x100Cu   /* R: ticks that came while the one before was not acked */
 #define DX7E_SMP_OFS   0x1010u   /* R: 48 kHz strobes since reset */
 #define DX7E_STAT_OFS  0x1014u   /* R: bit 0 the interrupt, bit 2 run */
+#define DX7E_CADR_OFS  0x1020u   /* W: the command address of the next CMD_DATA (14 bits) */
+#define DX7E_CDAT_OFS  0x1024u   /* W: push {command address, data} into the queue; the address + 1 */
+#define DX7E_CFREE_OFS 0x1028u   /* R: free entries of the queue (512); W: any: push the commit marker */
+#define DX7E_MIX_OFS   0x102Cu   /* W: bits 2..0 the mix shift (the voice sum >> shift, default 3) */
 #define DX7E_WIN       0x2000u
+
+/* Ф2 FM engine (src/sim/engine/dx7_eng.c is its model, src/rtl/dx7_fm.v the RTL; docs/PLAN.md «Устройство RTL-
+   движка»): 128 voices x 6 operators, slot = op * 128 + voice (op 0 = DX7 op6). Every CPU write goes through the
+   command queue {address, data}; the engine applies, after the pass of a sample, the batches whose commit marker
+   was in the queue at the end of that pass: so a batch acts from a sample boundary, whole. Command addresses: */
+#define DX7C_SLOT(slot, f)   ((uint32_t)(slot) << 2 | (f))          /* 0x0000..0x0BFF */
+#define DX7C_RATES    0   /* r0 6..0, r1 13..7, r2 20..14, r3 27..21 (0..99) */
+#define DX7C_LEVELS   1   /* the same for the levels */
+#define DX7C_MISC     2   /* outlevel 12..0, rate scaling 17..13, AMS 19..18, mode 20 (fixed), op on 21 */
+#define DX7C_PITCH    3   /* base pitch: logfreq, Q24 octaves (signed) */
+#define DX7C_VOICE(v, f)     (0x1000u | (uint32_t)(v) << 2 | (f))  /* 0x1000..0x11FF */
+#define DX7C_VCFG     0   /* algorithm 4..0, feedback shift 9..5 (8 - feedback, 16 off), TG 12..10 */
+#define DX7C_PENV     1   /* the pitch EG of the voice: logfreq offset (signed) */
+#define DX7C_TG(t, f)        (0x1800u | (uint32_t)(t) << 3 | (f))  /* 0x1800..0x183F */
+#define DX7C_PBASE    0   /* pitch bend + master tune: logfreq offset of every operator (signed) */
+#define DX7C_LFOP     1   /* the LFO pitch term (ratio operators only, signed) */
+#define DX7C_PT1      2   /* pt of AMS 1..3: Dexed's (uint32)exp(sensamp / 262144 * 0.07 + 12.2), 25 bits */
+#define DX7C_KEYON(v)        (0x2000u | (uint32_t)(v))   /* data bit 0: OSC KEY SYNC (phase, gain, feedback to 0) */
+#define DX7C_KEYOFF(v)       (0x2080u | (uint32_t)(v))
+#define DX7C_COMMIT          0x3FFFu
 
 #define DX7E_RUN  1u
 #define DX7E_TONE 2u
