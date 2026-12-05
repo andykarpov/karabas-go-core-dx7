@@ -65,22 +65,35 @@ int kg_midi_in(void)
 }
 uint32_t kg_midi_lost(void) { return midi_lost; }
 
-void kg_midi_out(uint8_t b, unsigned to)
-{   /* STAT bit 3: the DIN fifo full (a byte = 320 us), bit 4: the mcu port full. The mcu reads PORT 2 only
-       with a firmware that has USB MIDI (karabas-go-firmware, "Karabas MIDI"): an older one never does, so a
-       full port is given up after 20 ms (and then at once, until it has room again) */
-    static int usb_dead;
-    if (to & KG_MIDI_DIN) while (MMIO_STAT & 8) ;
-    if ((to & KG_MIDI_USB) && (MMIO_STAT & 16))
+/* MIDI out: two rings, moved into the SoC at every engine tick (kg_midi_pump) and at every write; nothing waits.
+   STAT bit 3: the DIN fifo full (a byte = 320 us), bit 4: the mcu port 2 full. The mcu reads port 2 only with a
+   firmware that has USB MIDI ("Karabas MIDI"): with an older one the USB ring fills and its bytes are lost. */
+#define MOUT_RING 8192u
+static uint8_t mout_ring[2][MOUT_RING];
+static volatile uint32_t mout_w[2], mout_r[2], mout_lost;
+void kg_midi_pump(void)
+{
+    for (int k = 0; k < 2; k++)
     {
-        const uint64_t end = kg_time_us() + (usb_dead ? 0 : 20000);
-        while ((MMIO_STAT & 16) && kg_time_us() < end) ;
-        usb_dead = (MMIO_STAT & 16) != 0;
-        if (usb_dead) to &= ~(unsigned)KG_MIDI_USB;
+        const uint32_t full = k ? 16u : 8u, bit = k ? 0x200u : 0x100u;
+        while (mout_r[k] != mout_w[k] && !(MMIO_STAT & full))
+            MMIO_MIDI_OUT = mout_ring[k][mout_r[k]++ % MOUT_RING] | bit;
     }
-    else if (to & KG_MIDI_USB) usb_dead = 0;
-    MMIO_MIDI_OUT = b | ((to & KG_MIDI_DIN) ? 0x100u : 0) | ((to & KG_MIDI_USB) ? 0x200u : 0);
 }
+void kg_midi_out(uint8_t b, unsigned to)
+{
+    uint32_t m;
+    __asm__ volatile ("csrrci %0, mstatus, 8" : "=r"(m));
+    for (int k = 0; k < 2; k++)
+        if (to & (k ? KG_MIDI_USB : KG_MIDI_DIN))
+        {
+            if (mout_w[k] - mout_r[k] < MOUT_RING) mout_ring[k][mout_w[k]++ % MOUT_RING] = b;
+            else mout_lost++;
+        }
+    kg_midi_pump();
+    if (m & 8) __asm__ volatile ("csrsi mstatus, 8");
+}
+uint32_t kg_midi_out_lost(void) { return mout_lost; }
 
 /* syscalls.c: the progress of long file operations (a UI window later) */
 void kg_busy_open(int id, const char *path, int writing, uint32_t size) { (void)id; (void)path; (void)writing; (void)size; }

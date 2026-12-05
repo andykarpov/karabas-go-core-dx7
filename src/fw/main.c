@@ -12,7 +12,7 @@ enum { C_BG, C_PANEL, C_TEXT, C_DIM, C_ACCENT, C_FRAME, C_OK };
 static const uint32_t pal[] = { 0x101418, 0x1e252c, 0xd8dee4, 0x7c8894, 0xf0a030, 0x3a4652, 0x60c060 };
 
 static volatile uint32_t ticks;
-void kg_audio_irq(void) { DX7E(DX7E_ACK_OFS) = 0; ticks++; kg_midi_drain(); }
+void kg_audio_irq(void) { DX7E(DX7E_ACK_OFS) = 0; ticks++; kg_midi_drain(); kg_midi_pump(); }
 
 static void irq_on(void)
 {
@@ -100,7 +100,7 @@ int main(void)
         snprintf(buf, sizeof buf, "x %d y %d buttons %lu wheel %d", m->x, m->y, (unsigned long)m->buttons, m->wheel);
         row(100, "mouse", buf);
         row(120, "key", keyl);
-        snprintf(buf, sizeof buf, "%u bytes, SysEx %u (echoed to USB), lost %lu", nmidi, nsysex, (unsigned long)kg_midi_lost());
+        snprintf(buf, sizeof buf, "%u bytes, SysEx %u (echo to USB), lost in %lu out %lu", nmidi, nsysex, (unsigned long)kg_midi_lost(), (unsigned long)kg_midi_out_lost());
         row(140, "MIDI in", buf);
         row(160, "", midi[0] ? midi : "-");
         snprintf(buf, sizeof buf, "%lu", (unsigned long)frame);

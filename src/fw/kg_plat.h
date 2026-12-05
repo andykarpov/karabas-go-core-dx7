@@ -26,7 +26,9 @@ int kg_midi_in(void);                 /* the next byte of the USB MIDI input or 
 void kg_midi_drain(void);             /* the SoC fifo into the ring of kg_midi_in (the tick interrupt calls it) */
 uint32_t kg_midi_lost(void);          /* bytes lost: the ring was full */
 enum { KG_MIDI_DIN = 1, KG_MIDI_USB = 2 };
-void kg_midi_out(uint8_t b, unsigned to);   /* a byte to the DIN out and / or USB MIDI (waits for room) */
+void kg_midi_out(uint8_t b, unsigned to);   /* a byte to the DIN out and / or USB MIDI (rings: never waits) */
+void kg_midi_pump(void);              /* the out rings into the SoC (the tick interrupt calls it) */
+uint32_t kg_midi_out_lost(void);      /* bytes lost: an out ring was full */
 
 /* the hardware cursor: 32 x 32, 2 bits a pixel (0 transparent, 1 black, 2 white, 3 inverse), hot spot */
 void kg_cursor_image(const uint32_t bits[64]);
