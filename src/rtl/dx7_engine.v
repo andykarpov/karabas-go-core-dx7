@@ -15,6 +15,8 @@
      0x1014 R STAT: bit 0 the interrupt, bit 2 run
      0x1020 W CADR / 0x1024 W CDAT / 0x1028 W commit, R free entries / 0x102C W MIX shift / 0x1030 R {late, lost}:
        the FM engine's command queue (dx7_fm.v; src/fw/dx7_engine.h DX7C_*)
+     0x1040..0x104C R PLAY: voices 32 w .. 32 w + 31 playing (Ф3; Dexed's isPlaying)
+   Ф3: the mix is stereo (gains per TG, DX7C_GL / GR / GS); the reverb send (smp_s) is not used yet.
    The tick: every TICK strobes while run (counted from the write of CTRL that starts it) the interrupt rises; ACK
    drops it. The test tone: a square wave of 64 samples a period (750 Hz), +-2048, both channels.
    SDRAM: not used yet (m_cyc 0). */
@@ -56,14 +58,15 @@ wire w_mix  = cpu_we & cpu_adr[12] & (cpu_adr[11:2] == 10'd11);
 reg  [2:0]  mix_shift = 3'd3;
 wire [9:0]  q_free;
 wire [15:0] q_lost, fm_late;
-wire signed [15:0] fm_smp;
+wire signed [15:0] fm_l, fm_r, fm_s;
+wire [127:0] fm_play;
 wire        fm_wr;
 reg         fm_wr_d = 1'b0;
 dx7_fm fm (
 	.clk(clk), .reset(reset),
 	.cadr_we(w_cadr), .cdat_we(w_cdat), .commit_we(w_cmt), .cpu_dat(cpu_dat),
 	.q_free(q_free), .q_lost(q_lost), .mix_shift(mix_shift),
-	.smp_stb(smp_stb), .smp(fm_smp), .smp_wr(fm_wr), .late(fm_late),
+	.smp_stb(smp_stb), .smp_l(fm_l), .smp_r(fm_r), .smp_s(fm_s), .play(fm_play), .smp_wr(fm_wr), .late(fm_late),
 	.dbg_stb(), .dbg_v(), .dbg_out()
 );
 
@@ -75,12 +78,16 @@ reg [5:0] ph = 6'd0;
 assign irq = run & pending;
 
 always @(*)
-	case (cpu_adr[5:2])
-	4'd3: cpu_q = late;
-	4'd4: cpu_q = nsmp;
-	4'd5: cpu_q = { 29'd0, run, 1'b0, irq };
-	4'd10: cpu_q = { 22'd0, q_free };
-	4'd12: cpu_q = { fm_late, q_lost };
+	case (cpu_adr[6:2])
+	5'd3: cpu_q = late;
+	5'd4: cpu_q = nsmp;
+	5'd5: cpu_q = { 29'd0, run, 1'b0, irq };
+	5'd10: cpu_q = { 22'd0, q_free };
+	5'd12: cpu_q = { fm_late, q_lost };
+	5'd16: cpu_q = fm_play[31:0];
+	5'd17: cpu_q = fm_play[63:32];
+	5'd18: cpu_q = fm_play[95:64];
+	5'd19: cpu_q = fm_play[127:96];
 	default: cpu_q = 32'd0;
 	endcase
 
@@ -99,8 +106,8 @@ always @(posedge clk)
 		// the sample out when the engine's pass is done (fm_smp follows fm_wr by a clock)
 		fm_wr_d <= fm_wr;
 		if (fm_wr_d) begin
-			pcm_l <= tone ? (ph[5] ? -16'sd2048 : 16'sd2048) : fm_smp;
-			pcm_r <= tone ? (ph[5] ? -16'sd2048 : 16'sd2048) : fm_smp;
+			pcm_l <= tone ? (ph[5] ? -16'sd2048 : 16'sd2048) : fm_l;
+			pcm_r <= tone ? (ph[5] ? -16'sd2048 : 16'sd2048) : fm_r;
 			pcm_t <= ~pcm_t;
 		end
 		if (smp_stb) begin

@@ -14,6 +14,8 @@
 #define DX7E_CFREE_OFS 0x1028u   /* R: free entries of the queue (512); W: any: push the commit marker */
 #define DX7E_MIX_OFS   0x102Cu   /* W: bits 2..0 the mix shift (the voice sum >> shift, default 3) */
 #define DX7E_FMST_OFS  0x1030u   /* R: bits 31..16 passes that waited for the queue (late), 15..0 pushes lost (queue full) */
+#define DX7E_PLAY_OFS  0x1040u   /* R 0x1040..0x104C: voices 32 w .. 32 w + 31 playing (Dexed's Dx7Note::isPlaying: a
+                                    carrier (OUT_BUS_ADD) whose envelope is not done or has L4 > 0), the last pass */
 #define DX7E_WIN       0x2000u
 
 /* Ф2 FM engine (src/sim/engine/dx7_eng.c is its model, src/rtl/dx7_fm.v the RTL; docs/PLAN.md «Устройство RTL-
@@ -32,6 +34,10 @@
 #define DX7C_PBASE    0   /* pitch bend + master tune: logfreq offset of every operator (signed) */
 #define DX7C_LFOP     1   /* the LFO pitch term (ratio operators only, signed) */
 #define DX7C_PT1      2   /* pt of AMS 1..3: Dexed's (uint32)exp(sensamp / 262144 * 0.07 + 12.2), 25 bits */
+#define DX7C_GL       5   /* Ф3 the mix: gain of the left channel, 17 bits unsigned, 32768 = 1 (the reset value) */
+#define DX7C_GR       6   /*   the right channel (32768 at reset) */
+#define DX7C_GS       7   /*   the reverb send (0 at reset); per voice (int16 * gain) >> 15, summed, >> mix shift */
+#define DX7_GAIN_1    32768u
 #define DX7C_KEYON(v)        (0x2000u | (uint32_t)(v))   /* data bit 0: OSC KEY SYNC (phase, gain, feedback to 0) */
 #define DX7C_KEYOFF(v)       (0x2080u | (uint32_t)(v))
 #define DX7C_COMMIT          0x3FFFu

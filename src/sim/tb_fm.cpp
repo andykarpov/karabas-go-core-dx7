@@ -1,5 +1,6 @@
 // tb_fm - the RTL FM engine (src/rtl/dx7_fm.v, Verilator) against its C model (src/sim/engine/dx7_eng.c) on one
-// random command tape, bit for bit: every voice's int16 of every pass (the RTL's dbg port) and the mix.
+// random command tape, bit for bit: every voice's int16 of every pass (the RTL's dbg port), the mix (left, right,
+// reverb send: the TG gains of Ф3) and the play map (Dexed's isPlaying per voice).
 // The tape: note ons of random patches (the firmware's dx7_note_setup), key offs, re-triggers with / without sync,
 // TG pitch base / LFO pitch / AM pt, voice pitch EG, at random sample times; the 48 kHz strobe every 1562 clocks.
 // Usage: tb_fm [samples] [seed]   (default 20000, 1)
@@ -85,7 +86,7 @@ int main(int argc, char **argv) {
 	eng.mix_shift = mshift;
 	t->reset = 1; tick(); tick(); t->reset = 0;
 	int16_t dbg[128];
-	long bad = 0, badv = 0, voices = 0;
+	long bad = 0, badv = 0, badp = 0, voices = 0, nplay = 0;
 	int active = 0;
 	uint64_t next_stb = clk + 100;
 	for (long n = 0; n <= nsmp; n++) {
@@ -96,7 +97,11 @@ int main(int argc, char **argv) {
 			int ev = rr(100);
 			if (ev < 6 || active < 4) { note(rr(128), rr(8), rr(2)); active++; }
 			else if (ev < 10) cmd(DX7C_KEYOFF(rr(128)), 0);
-			else if (ev < 14) cmd(DX7C_TG(rr(8), rr(5)), rr(2) ? rnd() & 0x1ffffff : (uint32_t)(rr(20000) - 10000));
+			else if (ev < 14) {
+				const int f = rr(8);
+				if (f >= DX7C_GL) cmd(DX7C_TG(rr(8), f), rr(3) ? rnd() & 0x1ffff : (rr(2) ? 32768u : 0u));
+				else cmd(DX7C_TG(rr(8), f), rr(2) ? rnd() & 0x1ffffff : (uint32_t)(rr(20000) - 10000));
+			}
 			else if (ev < 18) cmd(DX7C_VOICE(rr(128), DX7C_PENV), (uint32_t)(rr(2000000) - 1000000));
 			if (ev < 18 || active <= 4) cmd(DX7C_COMMIT, 0);
 		}
@@ -118,12 +123,23 @@ int main(int argc, char **argv) {
 			voices++;
 			if (dbg[v] != eng.vout[v]) { if (badv < 60) fprintf(stderr, "pass %ld voice %d: rtl %d model %d\n", n, v, dbg[v], eng.vout[v]); badv++; }
 		}
-		if ((int16_t)t->smp != m) { long sum = 0; for (int v = 0; v < 128; v++) sum += dbg[v]; if (bad < 5) fprintf(stderr, "pass %ld: mix rtl %d model %d (sum of the voices %ld, shift %d)\n", n, (int16_t)t->smp, m, sum, mshift); bad++; }
+		(void)m;
+		if ((int16_t)t->smp_l != eng.out_l || (int16_t)t->smp_r != eng.out_r || (int16_t)t->smp_s != eng.out_s) {
+			if (bad < 5) fprintf(stderr, "pass %ld: mix rtl %d %d %d model %d %d %d (shift %d)\n", n, (int16_t)t->smp_l, (int16_t)t->smp_r,
+			                     (int16_t)t->smp_s, eng.out_l, eng.out_r, eng.out_s, mshift);
+			bad++;
+		}
+		for (int w = 0; w < 4; w++) {
+			const uint32_t pr = t->play[w];
+			if (pr != eng.play[w]) { if (badp < 5) fprintf(stderr, "pass %ld: play[%d] rtl %08x model %08x\n", n, w, pr, eng.play[w]); badp++; }
+		}
+		for (int w = 0; w < 4; w++) nplay += __builtin_popcount(eng.play[w]);
 	}
 	long nz = 0;
 	for (int v = 0; v < 128; v++) nz += eng.vout[v] != 0;
-	printf("tb_fm: %ld passes, %ld voice samples, %ld voice / %ld mix mismatches; queue lost rtl %d model %u, late %d; %ld voices sounding at the end\n",
-	       nsmp + 1, voices, badv, bad, t->q_lost, eng.q_lost, t->late, nz);
+	printf("tb_fm: %ld passes, %ld voice samples, %ld voice / %ld mix / %ld play mismatches; queue lost rtl %d model %u, late %d; "
+	       "%ld voices sounding at the end, playing %.1f a pass\n",
+	       nsmp + 1, voices, badv, bad, badp, t->q_lost, eng.q_lost, t->late, nz, (double)nplay / (nsmp + 1));
 	delete t;
-	return (bad || badv || t->q_lost || eng.q_lost) ? 1 : 0;
+	return (bad || badv || badp || t->q_lost || eng.q_lost) ? 1 : 0;
 }

@@ -19,10 +19,11 @@ void dx7e_strobe(void)
     nsmp++;
     if (!eng_up) { dx7_eng_reset(&eng); eng_up = 1; }
     const int16_t fm = dx7_eng_sample(&eng);
-    const int16_t s = tone ? ((ph & 32) ? -2048 : 2048) : fm;
+    const int16_t sl = tone ? ((ph & 32) ? -2048 : 2048) : eng.out_l;
+    const int16_t sr = tone ? ((ph & 32) ? -2048 : 2048) : eng.out_r;
     if ((uint32_t)(fm < 0 ? -fm : fm) > peak) peak = (uint32_t)(fm < 0 ? -fm : fm);
     ph = (ph + 1) & 63;
-    if (wav) { int16_t w[2] = { s, s }; fwrite(w, 2, 2, wav); wav_n++; }
+    if (wav) { int16_t w[2] = { sl, sr }; fwrite(w, 2, 2, wav); wav_n++; }
     if (run)
     {
         if (tick_cnt + 1 >= tick_len) { tick_cnt = 0; if (pending) late++; pending = 1; }
@@ -38,6 +39,8 @@ uint32_t dx7e_read(uint32_t o)
     case DX7E_STAT_OFS: return (run << 2) | (uint32_t)dx7e_irq();
     case DX7E_CFREE_OFS: return eng_up ? (uint32_t)dx7_eng_free(&eng) : 512;
     case DX7E_FMST_OFS: return eng.q_lost & 0xffff;
+    case DX7E_PLAY_OFS: case DX7E_PLAY_OFS + 4: case DX7E_PLAY_OFS + 8: case DX7E_PLAY_OFS + 12:
+        return eng_up ? eng.play[(o - DX7E_PLAY_OFS) >> 2] : 0;
     }
     return 0;
 }

@@ -1,6 +1,8 @@
 /* dx7_tg.c - see dx7_tg.h. The note handling follows Dexed's DexedAudioProcessor::keydown / keyup
-   (upstream/dexed source/PluginProcessor.cpp, GPL-3): a free voice or the oldest one, OSC KEY SYNC only when the
-   voice was not sounding; the unpacking is Cartridge::unpackProgram. */
+   (upstream/dexed source/PluginProcessor.cpp, GPL-3): the voice by Dexed's score (+4 not playing, +2 key up,
+   +1 the same pitch; a tie: the older key down; the search from the voice after the last one taken), OSC KEY SYNC
+   only when the voice was not playing (the engine's play map = Dx7Note::isPlaying); the unpacking is
+   Cartridge::unpackProgram. */
 #include <string.h>
 #include "dx7_tg.h"
 #include "dx7_note.h"
@@ -17,6 +19,7 @@ void dx7q_cmd(uint32_t a, uint32_t d)
 }
 void dx7q_commit(void) { DX7E(DX7E_CFREE_OFS) = 0; }
 int dx7q_room(void) { return (int)DX7E(DX7E_CFREE_OFS); }
+void dx7q_play_map(uint32_t map[4]) { for (int w = 0; w < 4; w++) map[w] = DX7E(DX7E_PLAY_OFS + 4u * (uint32_t)w); }
 #endif
 
 void dx7_tg_init(dx7_tg_t *t, int tg, int v0, int nv)
@@ -26,7 +29,7 @@ void dx7_tg_init(dx7_tg_t *t, int tg, int v0, int nv)
 	t->channel = -1;
 	t->bend_range = 2;
 	memcpy(t->patch, dx7_init_voice, 156);
-	for (int i = 0; i < DX7_TG_MAXV; i++) t->note[i] = -1;
+	for (int i = 0; i < DX7_TG_MAXV; i++) { t->note[i] = -1; t->pitch[i] = -1; }
 	dx7_ctrl_init(&t->ctrl);
 	dx7_lfo_reset(&t->lfo, t->patch + 137);
 	dx7q_cmd(DX7C_TG(tg, DX7C_PBASE), 0);
@@ -56,23 +59,31 @@ void dx7_tg_patch(dx7_tg_t *t, const uint8_t patch[156])
 	dx7_lfo_reset(&t->lfo, t->patch + 137);
 }
 
+/* playing: the engine's map (the last pass) or keyed on in this tick (not in the map yet) */
+static int playing(const dx7_tg_t *t, const uint32_t map[4], int i)
+{
+	const int v = t->v0 + i;
+	return (t->age[i] && t->kon_tick[i] == t->ticks) || ((map[v >> 5] >> (v & 31)) & 1);
+}
+
 static void key_on(dx7_tg_t *t, int note, int vel)
 {
-	/* a free voice (the one released longest ago: its release tail has had the most time), else the oldest */
-	int best = -1;
-	uint32_t oldest = 0xffffffffu;
-	for (int i = 0; i < t->nv; i++) if (t->note[i] < 0 && t->age[i] < oldest) { oldest = t->age[i]; best = i; }
-	if (best < 0) {
-		for (int i = 0; i < t->nv; i++) if (t->age[i] < oldest) { oldest = t->age[i]; best = i; }
-		t->steals++;
+	/* Dexed's keydown: the best score, from the voice after the last one taken */
+	uint32_t map[4];
+	dx7q_play_map(map);
+	int best = t->rr, bestscore = -1;
+	for (int k = 0, i = t->rr; k < t->nv; k++, i = i + 1 == t->nv ? 0 : i + 1) {
+		const int score = (playing(t, map, i) ? 0 : 4) + (t->down[i] ? 0 : 2) + (t->pitch[i] == note ? 1 : 0);
+		if (score > bestscore || (score == bestscore && t->seq[i] < t->seq[best])) { best = i; bestscore = score; }
 	}
+	t->rr = best + 1 == t->nv ? 0 : best + 1;
 	/* Dexed: the LFO restarts (sync, delay) only when no key is down */
 	int any_down = 0;
 	for (int i = 0; i < t->nv; i++) any_down |= t->down[i];
 	if (!any_down) dx7_lfo_keydown(&t->lfo);
-	/* Dexed: no OSC KEY SYNC on a voice that still sounds (no click). Here: only a voice still held is known to
-	   sound; a released one may still ring (its release) - Ф3: the engine reports the voices that sound */
-	const int steal = t->note[best] >= 0;
+	/* Dexed: no OSC KEY SYNC on a voice that still plays (no click) */
+	const int steal = playing(t, map, best);
+	if (steal) t->steals++;
 	int v = t->v0 + best;
 	int mn = note + (int)t->patch[144] - 24;   /* the transpose of the voice (24 = none) */
 	if (mn < 0) mn = 0;
@@ -101,9 +112,12 @@ static void key_on(dx7_tg_t *t, int note, int vel)
 	dx7q_cmd(DX7C_KEYON(v), (c.sync && !steal) ? 1u : 0u);
 	dx7q_commit();
 	t->note[best] = (int8_t)note;
+	t->pitch[best] = (int8_t)note;
 	t->down[best] = 1;
 	t->held[best] = 0;
 	t->age[best] = ++t->clock;
+	t->seq[best] = ++t->seqn;
+	t->kon_tick[best] = t->ticks;
 }
 
 static void key_off_voice(dx7_tg_t *t, int i)
@@ -143,6 +157,7 @@ int dx7_tg_room(const dx7_tg_t *t) { return dx7q_room() >= t->nv + 8; }
 /* a tick (Dexed's block, N = 64): the LFO of the TG, then the pitch EG of each voice that has played */
 void dx7_tg_tick(dx7_tg_t *t)
 {
+	t->ticks++;
 	const int32_t lv = dx7_lfo_sample(&t->lfo), ld = dx7_lfo_delay(&t->lfo);
 	dx7_tgmod_t m;
 	dx7_mod_tg(&m, t->mod_valid ? &t->mod_out : 0, t->patch, &t->ctrl, lv, ld);

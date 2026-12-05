@@ -21,7 +21,14 @@ static const uint32_t pal[] = { 0x101418, 0x1e252c, 0xd8dee4, 0x7c8894, 0xf0a030
 
 static volatile uint32_t ticks;
 static void tick_tg(void);
-void kg_audio_irq(void) { DX7E(DX7E_ACK_OFS) = 0; ticks++; kg_midi_drain(); tick_tg(); kg_midi_pump(); }
+static volatile uint32_t irq_max, irq_max_tick, irq_max_ev, irq_max_mod, dbg_ev, dbg_mod;   /* the longest tick interrupt (samples) and when */
+void kg_audio_irq(void)
+{
+	const uint32_t s0 = DX7E(DX7E_SMP_OFS);
+	DX7E(DX7E_ACK_OFS) = 0; ticks++; kg_midi_drain(); tick_tg(); kg_midi_pump();
+	const uint32_t d = DX7E(DX7E_SMP_OFS) - s0;
+	if (d > irq_max) { irq_max = d; irq_max_tick = ticks; irq_max_ev = dbg_ev; irq_max_mod = dbg_mod; }
+}
 
 static void irq_on(void)
 {
@@ -202,14 +209,22 @@ static void tick_tg(void)
 {
 	if (!tg_ready) return;
 	if (patch_pending) { dx7_tg_patch(&tg, patch_req); patch_pending = 0; }
-	while (ev_r != ev_w && dx7_tg_room(&tg)) {
+	/* the budget: new messages only in the first 40 of the tick's 64 samples (a note on costs ~6: a chord of 24
+	   takes 3 ticks, not one interrupt of 150 samples); the rest waits in its ring */
+	dbg_ev = 0;
+	const uint32_t s0 = DX7E(DX7E_SMP_OFS);
+#define TICK_BUDGET_OK() (DX7E(DX7E_SMP_OFS) - s0 < 40u && dx7_tg_room(&tg))
+	while (ev_r != ev_w && TICK_BUDGET_OK()) {
+		dbg_ev++;
 		const ev_t *e = &evq[ev_r & 63];
 		if (e->m[0] == EV_ALL_OFF) dx7_tg_all_off(&tg);
 		else dx7_tg_midi(&tg, e->m, 3);
 		ev_r++;
 	}
-	for (int b; dx7_tg_room(&tg) && (b = kg_midi_in()) >= 0; ) midi_byte((uint8_t)b);
+	for (int b; TICK_BUDGET_OK() && (b = kg_midi_in()) >= 0; ) midi_byte((uint8_t)b);
+	const uint32_t s1 = DX7E(DX7E_SMP_OFS);
 	dx7_tg_tick(&tg);
+	dbg_mod = (DX7E(DX7E_SMP_OFS) - s1) | (s1 - s0) << 16;
 }
 
 int main(void)
@@ -334,8 +349,11 @@ int main(void)
 
 		if (bench && frame == 3) kg_shot("f2");
 		if (bench && frame == 60) {
-			printf("F2 frames %lu samples %lu ticks %lu banks %d voice '%s' queue lost %lu\n", (unsigned long)frame + 1,
-			       (unsigned long)smp, (unsigned long)ticks, nb, name, (unsigned long)(st & 0xffff));
+			printf("F2 frames %lu samples %lu ticks %lu banks %d voice '%s' queue lost %lu; the longest tick %lu samples (tick %lu)\n",
+			       (unsigned long)frame + 1, (unsigned long)smp, (unsigned long)ticks, nb, name, (unsigned long)(st & 0xffff),
+			       (unsigned long)irq_max, (unsigned long)irq_max_tick);
+			printf("  that tick: %lu events, events+MIDI %lu samples, mod %lu samples\n", (unsigned long)irq_max_ev,
+			       (unsigned long)(irq_max_mod >> 16), (unsigned long)(irq_max_mod & 0xffff));
 			kg_exit(0);
 		}
 		kg_vsync();
