@@ -44,8 +44,14 @@ static void cursor_arrow(void)
 	kg_cursor_image(bits);
 }
 
+/* a row is drawn only when its text changes: a redraw every frame tears (the beam meets the half drawn row) */
 static void row(int y, const char *label, const char *val)
 {
+	static char last[24][96];
+	char *l = last[(y / 20) % 24];
+	if (!strncmp(l, val, sizeof last[0] - 1) && l[sizeof last[0] - 1] == 1) return;
+	strncpy(l, val, sizeof last[0] - 1);
+	l[sizeof last[0] - 1] = 1;
 	gfx_fill(160, y, SCR_W - 176, 16, C_PANEL);
 	gfx_text(24, y, label, C_DIM, C_PANEL, FONT_N);
 	gfx_text(160, y, val, C_TEXT, C_PANEL, FONT_N);
