@@ -1,0 +1,39 @@
+{
+    "id": "dx7",
+    "name": "DX7 x8",
+    "build": "26120501",
+    "visible": true,
+    "type": "osd",
+    "order": 32,
+    "eeprom_bank": 255,
+    "roms": [
+        {
+            "filename": "roms/dx7.bin",
+            "address": 0
+        }
+    ],
+    "boards": {
+        "go": {
+            "link": 2,
+            "build": "26120501",
+            "bitstream": "karabas_go.bin"
+        },
+        "mini": {
+            "link": 2,
+            "build": "26120501",
+            "bitstream": "karabas_mini.bin"
+        },
+        "minig": {
+            "link": 2,
+            "build": "26120501",
+            "bitstream": "karabas_minig.bin"
+        }
+    },
+    "osd": [
+        {
+            "type": "T",
+            "name": "Reset",
+            "index": 0
+        }
+    ]
+}

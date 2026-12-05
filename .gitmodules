@@ -5,3 +5,6 @@
 	path = upstream/dexed
 	url = https://github.com/asb2m10/dexed
 	shallow = true
+[submodule "modules"]
+	path = modules
+	url = https://github.com/andykarpov/karabas-go-modules
