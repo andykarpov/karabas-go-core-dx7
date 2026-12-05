@@ -234,7 +234,7 @@ def mini(s):
     s = common(s)
     s = sub(s, "assign TAPE_OUT = 1'b0;\n", "assign TAPE_OUT = 1'b0;\nassign FT_RESET = 1'b1;\n", "FT_RESET")
     s = sub(s, "assign MCU_IO[5:2] = 4'bzzzz;\n", "assign MCU_IO[3:2] = 2'bzz;\n", "MCU_IO")
-    a = s.index("kg_pcm5102 #(.DIV_BITS(2)) dac (")
+    a = s.index("// ------------------------------------------------------------------ the PCM5102\n")
     b = s.index(PCM_OUT, a) + len(PCM_OUT)
     s = s[:a] + ("// no I2S DAC on this board: sigma-delta outputs into an RC filter (offset binary)\n"
                  "kg_sigma_delta_dac dac_l (.clk(clk_pix), .reset(areset_pix), .din(snd_l ^ 16'h8000), .dout(AUDIO_L));\n"
@@ -318,6 +318,9 @@ def ucf(board):
         timing = sub(timing, "#   pll_clk<5> 8.33 MHz (/90) -> clk_8: FT_CLK_OUT only (an ODDR2)\n",
                      "#   pll_clk<5> 8.33 MHz (/90) -> clk_8: FT_CLK_OUT only (an ODDR2)\n"
                      "# MCU_SCK is not on a clock pin before rev.G.\n", "ucf mini")
+        a = timing.index("# The PCM5102 clock")
+        b = timing.index("TS_PIX_TO_DAC", a)
+        timing = timing[:a] + timing[timing.index("\n", b) + 1:]   # no PCM5102 on Mini
     if board == "go":
         timing = sub(timing, "#   pll_clk<3> / <4> 125 MHz (/6, 0 / 180 degrees) -> clk_hdmi / clk_hdmi_n: the TMDS serialiser\n",
                      "#   pll_clk<3> / <4>: not used on Go (no HDMI)\n", "ucf go hdmi")

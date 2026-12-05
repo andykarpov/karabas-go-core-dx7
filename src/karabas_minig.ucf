@@ -241,6 +241,10 @@ NET "MCU_SCK" TNM_NET = "TG_CLK_MCU";
 TIMESPEC "TS_CLK_MCU" = PERIOD "TG_CLK_MCU" 32 MHz;
 TIMESPEC "TS_MCU_TO_SYS" = FROM "TG_CLK_MCU" TO "TG_CLK_SYS" 25 ns DATAPATHONLY;
 TIMESPEC "TS_SYS_TO_MCU" = FROM "TG_CLK_SYS" TO "TG_CLK_MCU" 25 ns DATAPATHONLY;
+# The PCM5102 clock (DCM_CLKGEN of clk_sys, 12.288 MHz): its pair comes from clk_pix by a toggle (held a whole
+# sample before it is taken), the paths are bounded.
+NET "clk_dac" TNM_NET = "TG_CLK_DAC";
+TIMESPEC "TS_PIX_TO_DAC" = FROM "TG_CLK_PIX" TO "TG_CLK_DAC" 20 ns DATAPATHONLY;
 # The SDRAM (ft2_sdram = mm_sdram of core-maximite = doom_sdram of core-doom, as archie_sdram): commands, address and write data leave IOB flip-flops on the
 # rising edge of clk_sys; SDR_CLK rises 8.9 ns later (225 degrees of 13.3 ns): they must be at the pins
 # with tIS to spare. The read data are taken by IOB flip-flops on the falling edge of clk_sys.

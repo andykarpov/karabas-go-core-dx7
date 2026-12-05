@@ -1,9 +1,11 @@
 /* The model of src/rtl/dx7_engine.v for the ISS (src/sim/iss.cpp): the same registers, the tick, the test tone,
-   and the FM engine (Ф2): its C model src/sim/engine/dx7_eng.c (bit for bit with dx7_fm.v), the queue included. */
+   and the FM engine (Ф2): its C model src/sim/engine/dx7_eng.c (bit for bit with dx7_fm.v), the queue included;
+   the reverb (Ф3): src/sim/engine/dx7_reverb.c (bit for bit with dx7_reverb.v). */
 #include <stdio.h>
 #include <stdint.h>
 #include "dx7_engine.h"
 #include "../sim/engine/dx7_eng.h"
+#include "../sim/engine/dx7_reverb.h"
 
 static dx7_eng_t eng;
 static int eng_up;
@@ -11,6 +13,8 @@ static uint32_t cadr;
 static uint32_t peak;
 
 static uint32_t run, tone, pending, tick_len = 64, tick_cnt, late, nsmp, ph;
+static int rv_en, rv_fb = 27525, rv_damp1 = 6554, rv_wet = 16384;
+static int16_t sat17(int32_t v) { return (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
 static FILE *wav;
 static uint32_t wav_n;
 
@@ -19,10 +23,13 @@ void dx7e_strobe(void)
     nsmp++;
     if (!eng_up) { dx7_eng_reset(&eng); eng_up = 1; }
     const int16_t fm = dx7_eng_sample(&eng);
-    const int16_t s = tone ? ((ph & 32) ? -2048 : 2048) : fm;
+    int16_t w[2];
+    dx7_reverb_sample(eng.out_s, w);
+    const int16_t sl = tone ? ((ph & 32) ? -2048 : 2048) : sat17(eng.out_l + w[0]);
+    const int16_t sr = tone ? ((ph & 32) ? -2048 : 2048) : sat17(eng.out_r + w[1]);
     if ((uint32_t)(fm < 0 ? -fm : fm) > peak) peak = (uint32_t)(fm < 0 ? -fm : fm);
     ph = (ph + 1) & 63;
-    if (wav) { int16_t w[2] = { s, s }; fwrite(w, 2, 2, wav); wav_n++; }
+    if (wav) { int16_t w[2] = { sl, sr }; fwrite(w, 2, 2, wav); wav_n++; }
     if (run)
     {
         if (tick_cnt + 1 >= tick_len) { tick_cnt = 0; if (pending) late++; pending = 1; }
@@ -38,6 +45,9 @@ uint32_t dx7e_read(uint32_t o)
     case DX7E_STAT_OFS: return (run << 2) | (uint32_t)dx7e_irq();
     case DX7E_CFREE_OFS: return eng_up ? (uint32_t)dx7_eng_free(&eng) : 512;
     case DX7E_FMST_OFS: return eng.q_lost & 0xffff;
+    case DX7E_RVB_OFS: return 0;   /* the model is never late */
+    case DX7E_PLAY_OFS: case DX7E_PLAY_OFS + 4: case DX7E_PLAY_OFS + 8: case DX7E_PLAY_OFS + 12:
+        return eng_up ? eng.play[(o - DX7E_PLAY_OFS) >> 2] : 0;
     }
     return 0;
 }
@@ -58,6 +68,9 @@ void dx7e_write(uint32_t o, uint32_t v)
         if (o == DX7E_CFREE_OFS) dx7_eng_push(&eng, DX7C_COMMIT, 0);
         else { dx7_eng_push(&eng, cadr, v); cadr = (cadr + 1) & 0x3fff; }
         break;
+    case DX7E_RVB_OFS: rv_en = v & 1; dx7_reverb_set(rv_en, rv_fb, rv_damp1, rv_wet); break;
+    case DX7E_RVP_OFS: rv_fb = v & 0x7fff; rv_damp1 = (v >> 16) & 0x7fff; dx7_reverb_set(rv_en, rv_fb, rv_damp1, rv_wet); break;
+    case DX7E_RVW_OFS: rv_wet = v & 0xffff; dx7_reverb_set(rv_en, rv_fb, rv_damp1, rv_wet); break;
     case DX7E_MIX_OFS: if (!eng_up) { dx7_eng_reset(&eng); eng_up = 1; } eng.mix_shift = v & 7; break;
     }
 }

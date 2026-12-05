@@ -387,10 +387,6 @@ audio_peaks #(.PERIOD_BITS(20)) peaks (.clk(clk_sys), .audio_l(snd_l), .audio_r(
 // the PCM1808 master clock: 25 MHz = 256 fs
 ODDR2 oddr_adc_clk (.Q(ADC_CLK), .C0(clk_pix), .C1(~clk_pix), .CE(1'b1), .D0(1'b1), .D1(1'b0), .R(1'b0), .S(1'b0));
 
-// no I2S DAC on this board: sigma-delta outputs into an RC filter (offset binary)
-kg_sigma_delta_dac dac_l (.clk(clk_pix), .reset(areset_pix), .din(snd_l ^ 16'h8000), .dout(AUDIO_L));
-kg_sigma_delta_dac dac_r (.clk(clk_pix), .reset(areset_pix), .din(snd_r ^ 16'h8000), .dout(AUDIO_R));
-
 // 48 kHz for hdmi_tx on clk_pix: + 6 per clock of 25 MHz, modulo 3125 (exact)
 reg [11:0] aud_acc = 12'd0;
 reg aud_stb = 1'b0;
@@ -406,6 +402,10 @@ always @(posedge clk_pix) begin
 	end else
 		aud_acc <= aud_acc + 12'd6;
 end
+
+// no I2S DAC on this board: sigma-delta outputs into an RC filter (offset binary)
+kg_sigma_delta_dac dac_l (.clk(clk_pix), .reset(areset_pix), .din(snd_l ^ 16'h8000), .dout(AUDIO_L));
+kg_sigma_delta_dac dac_r (.clk(clk_pix), .reset(areset_pix), .din(snd_r ^ 16'h8000), .dout(AUDIO_R));
 
 // ------------------------------------------------------------------ HDMI
 

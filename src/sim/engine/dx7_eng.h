@@ -20,6 +20,7 @@ typedef struct {
 	int32_t penv[DX7_NV];
 	int32_t pbase[DX7_NTG], lfop[DX7_NTG];
 	uint32_t pt[DX7_NTG][3];
+	uint32_t gl[DX7_NTG], gr[DX7_NTG], gs[DX7_NTG];   /* the mix (17 bits, DX7_GAIN_1 = 1) */
 	/* the queue */
 	uint16_t q_addr[DX7_QLEN];
 	uint32_t q_data[DX7_QLEN];
@@ -28,7 +29,9 @@ typedef struct {
 	int mix_shift;
 	/* the last sample: per voice (int16 as Dexed's clip) and the mix */
 	int16_t vout[DX7_NV];
-	int16_t out;
+	int16_t out;                    /* = out_l (the mono of Ф2 with the reset gains) */
+	int16_t out_l, out_r, out_s;    /* the left, right, reverb send */
+	uint32_t play[4];               /* voices playing in the last pass (bit v & 31 of word v >> 5) */
 } dx7_eng_t;
 
 void dx7_eng_reset(dx7_eng_t *e);

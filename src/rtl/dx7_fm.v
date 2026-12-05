@@ -16,6 +16,11 @@
              "has contents", feedback, the algorithm 4 / 6 chains (op6 -> op5 (-> op4) with feedback on), alg 32
      S11..S14 the operator kernel (mkiSin: sin log table + gain, exp table, shift), the voice state written at S14,
              op 1's output into the mix (Dexed's per-voice clip to int16)
+     X1..X3  Ф3 the mix: the voice's int16 x the gains of its TG (left, right, reverb send; 17 bits, 32768 = 1),
+             >> 15, summed over the voices; >> mix_shift, clipped to int16
+   Ф3 play: per voice, Dexed's Dx7Note::isPlaying (a carrier = OUT_BUS_ADD in the algorithm table, whose envelope is
+   not done (ix < 4) or has L4 > 0), on the state read at S1 (before the step of the pass); a 128-bit shift chain
+   over the 6 op segments at S10, copied to play after the last slot.
    The commands (src/fw/dx7_engine.h DX7C_*): every write of the CPU goes into a queue {address 14, data 32} of
    512; after a pass the engine applies the batches whose commit marker was in the queue at its end. Key on / off
    run 6 slots of the voice through the envelope stages (init: Env::init's advance(0); off: advance(3)). The next
@@ -33,7 +38,10 @@ module dx7_fm (
 	input  wire [2:0]  mix_shift,
 	// the samples
 	input  wire        smp_stb,
-	output reg  signed [15:0] smp = 16'sd0,
+	output reg  signed [15:0] smp_l = 16'sd0,
+	output reg  signed [15:0] smp_r = 16'sd0,
+	output reg  signed [15:0] smp_s = 16'sd0,   // the reverb send
+	output reg  [127:0] play = 128'd0,          // bit v: voice v playing (the last pass)
 	output reg         smp_wr = 1'b0, // one clock with a new smp
 	output reg  [15:0] late = 16'd0,
 	// the voices of each pass (the testbench)
@@ -113,7 +121,7 @@ always @(posedge clk) begin
 		// the pass
 		if (pass) begin
 			pslot <= pslot[6:0] == 7'd127 ? { pslot[9:7] + 3'd1, 7'd0 } : pslot + 10'd1;
-			if (pslot == { 3'd5, 7'd127 }) begin pass <= 1'b0; drain <= 5'd16; end
+			if (pslot == { 3'd5, 7'd127 }) begin pass <= 1'b0; drain <= 5'd19; end
 		end else if (drain != 5'd0) begin
 			drain <= drain - 5'd1;
 			if (drain == 5'd1) begin
@@ -183,6 +191,9 @@ reg [31:0] r_lfop   [0:7];
 reg [24:0] r_pt1    [0:7];
 reg [24:0] r_pt2    [0:7];
 reg [24:0] r_pt3    [0:7];
+reg [16:0] r_gl     [0:7];
+reg [16:0] r_gr     [0:7];
+reg [16:0] r_gs     [0:7];
 
 integer ii;
 initial begin
@@ -191,7 +202,7 @@ initial begin
 		r_env[ii] = { 1'b0, 3'd4, 21'd0, 30'd0 }; r_op[ii] = 40'd0;
 	end
 	for (ii = 0; ii < 128; ii = ii + 1) begin r_vcfg[ii] = { 3'd0, 5'd16, 5'd0 }; r_penv[ii] = 32'd0; r_vst[ii] = 154'd0; end
-	for (ii = 0; ii < 8; ii = ii + 1) begin r_pbase[ii] = 32'd0; r_lfop[ii] = 32'd0; r_pt1[ii] = 25'd0; r_pt2[ii] = 25'd0; r_pt3[ii] = 25'd0; end
+	for (ii = 0; ii < 8; ii = ii + 1) begin r_pbase[ii] = 32'd0; r_lfop[ii] = 32'd0; r_pt1[ii] = 25'd0; r_pt2[ii] = 25'd0; r_pt3[ii] = 25'd0; r_gl[ii] = 17'd32768; r_gr[ii] = 17'd32768; r_gs[ii] = 17'd0; end
 end
 
 // S1 reads
@@ -235,6 +246,9 @@ always @(posedge clk)
 		3'd4: r_pt3[cw_t] <= cw_d[24:0];
 		default: ;
 	endcase
+always @(posedge clk) if (cw_tg && cw_tf == 3'd5) r_gl[cw_t] <= cw_d[16:0];
+always @(posedge clk) if (cw_tg && cw_tf == 3'd6) r_gr[cw_t] <= cw_d[16:0];
+always @(posedge clk) if (cw_tg && cw_tf == 3'd7) r_gs[cw_t] <= cw_d[16:0];
 
 reg        s1_v = 1'b0;
 reg [9:0]  s1_s = 10'd0;
@@ -246,6 +260,7 @@ reg        s2_v, s3_v, s4_v, s5_v, s6_v, s7_v, s8_v, s9_v, s10_v, s11_v, s12_v, 
 reg [9:0]  s2_s, s3_s, s4_s, s5_s, s6_s, s7_s, s8_s, s9_s, s10_s, s11_s, s12_s, s13_s, s14_s;
 reg [1:0]  s2_m, s3_m;
 reg        s4_mp, s5_mp, s6_mp, s7_mp, s8_mp, s9_mp, s10_mp, s11_mp, s12_mp, s13_mp, s14_mp;
+reg        s2_ply, s3_ply, s4_ply, s5_ply, s6_ply, s7_ply, s8_ply, s9_ply, s10_ply;   // the envelope not done or L4 > 0
 wire       s3_m_pass = s3_m == M_PASS;
 always @(posedge clk) begin
 	s2_v <= s1_v; s3_v <= s2_v; s4_v <= s3_v; s5_v <= s4_v; s6_v <= s5_v; s7_v <= s6_v; s8_v <= s7_v;
@@ -255,6 +270,9 @@ always @(posedge clk) begin
 	s2_m <= s1_m; s3_m <= s2_m;
 	s4_mp <= s3_m_pass; s5_mp <= s4_mp; s6_mp <= s5_mp; s7_mp <= s6_mp; s8_mp <= s7_mp; s9_mp <= s8_mp;
 	s10_mp <= s9_mp; s11_mp <= s10_mp; s12_mp <= s11_mp; s13_mp <= s12_mp; s14_mp <= s13_mp;
+	s2_ply <= s1_env[53:51] < 3'd4 || s1_levels[27:21] != 7'd0;
+	s3_ply <= s2_ply; s4_ply <= s3_ply; s5_ply <= s4_ply; s6_ply <= s5_ply; s7_ply <= s6_ply; s8_ply <= s7_ply;
+	s9_ply <= s8_ply; s10_ply <= s9_ply;
 end
 
 // ------------------------------------------------------------------ the envelope (S1..S6)
@@ -525,6 +543,20 @@ wire        r_fbon = r_fb < 5'd16;
 wire        r_ch46 = r_alg == 5'd3 || r_alg == 5'd5;
 wire [7:0]  r_fl   = (r_opi == 3'd0 && r_ch46 && r_fbon) ? 8'hc4 : aflags(r_alg, r_opi);
 wire        r_add  = r_fl[2];
+// play (Dexed's isPlaying: the table's OUT_BUS_ADD, not the chain's override)
+reg  [127:0] pl_sh = 128'd0;
+wire [7:0]  r_flt  = aflags(r_alg, r_opi);
+wire        p_new  = (r_opi != 3'd0 && pl_sh[127]) || (r_flt[2] && s10_ply);
+always @(posedge clk)
+	if (s10_v && s10_mp) begin
+		pl_sh <= { pl_sh[126:0], p_new };
+		if (s10_s == { 3'd5, 7'd127 }) play <= rev128({ pl_sh[126:0], p_new });   // voice 0 came first: bit 127
+	end
+function [127:0] rev128;
+	input [127:0] x;
+	integer k;
+	for (k = 0; k < 128; k = k + 1) rev128[k] = x[127 - k];
+endfunction
 wire [1:0]  r_inb  = r_fl[5:4];
 wire [1:0]  r_outb = r_fl[1:0];
 wire        r_fbf  = r_fl[7:6] == 2'b11;
@@ -589,6 +621,7 @@ reg        c13_inch, c13_last, c13_cst, c13_gate, c13_addx, c13_add, c13_isfb, c
 reg [1:0]  c13_outb;
 reg [153:0] c13_vs;
 reg        c14_inch, c14_last, c14_cst, c14_gate, c14_addx, c14_add, c14_isfb, c14_h0, c14_h1, c14_h2, c14_ch;
+reg [2:0]  c11_tg, c12_tg, c13_tg, c14_tg;
 reg [1:0]  c14_outb;
 reg [153:0] c14_vs;
 always @(posedge clk) begin
@@ -596,6 +629,7 @@ always @(posedge clk) begin
 	c11_addx <= r_add && r_hout; c11_add <= r_add; c11_isfb <= r_isfb; c11_outb <= r_outb;
 	c11_h0 <= r_has0; c11_h1 <= r_has1; c11_h2 <= r_has2; c11_ch <= r_chain;
 	c11_vs <= { s10_vs[153:90], r_out, s10_vs[59:0] };
+	c11_tg <= s10_vc[12:10]; c12_tg <= c11_tg; c13_tg <= c12_tg; c14_tg <= c13_tg;
 	{ c12_inch, c12_last, c12_cst, c12_gate, c12_addx, c12_add, c12_isfb, c12_outb, c12_h0, c12_h1, c12_h2, c12_ch, c12_vs } <=
 		{ c11_inch, c11_last, c11_cst, c11_gate, c11_addx, c11_add, c11_isfb, c11_outb, c11_h0, c11_h1, c11_h2, c11_ch, c11_vs };
 	{ c13_inch, c13_last, c13_cst, c13_gate, c13_addx, c13_add, c13_isfb, c13_outb, c13_h0, c13_h1, c13_h2, c13_ch, c13_vs } <=
@@ -645,19 +679,33 @@ assign w14_vs = { w_ch, w_h2, w_h1, w_h0, w_y, w_y0, w_out, w_bus2, w_bus1 };
 // the mix: op 1 (slot op 5) of each voice: Dexed's (out >> 4) clipped to +-2^24, >> 9
 wire signed [25:0] m_v = w_out >>> 4;
 wire signed [15:0] m_16 = m_v < -26'sd16777216 ? -16'sd32768 : m_v >= 26'sd16777216 ? 16'sd32767 : m_v[24:9];
-reg  signed [23:0] acc = 24'sd0;
-wire signed [23:0] acc_sh = acc >>> mix_shift;
-wire       sat_hi = !acc_sh[23] && (|acc_sh[22:15]);
-wire       sat_lo = acc_sh[23] && !(&acc_sh[22:15]);
+// X1: the voice's int16 and its TG's gains; X2: the products (DSP); X3: the sums (|each| <= 2^17, 128 voices: 26 bits)
+reg         x1_v = 1'b0, x2_v = 1'b0, x1_f = 1'b0, x2_f = 1'b0;
+reg  signed [15:0] x1_m = 16'sd0;
+reg  [16:0] x1_gl = 17'd0, x1_gr = 17'd0, x1_gs = 17'd0;
+reg  signed [33:0] x2_l = 34'sd0, x2_r = 34'sd0, x2_s = 34'sd0;
+reg  signed [25:0] acc_l = 26'sd0, acc_r = 26'sd0, acc_s = 26'sd0;
 always @(posedge clk) begin
 	dbg_stb <= 1'b0;
-	if (w14_we && s14_s[9:7] == 3'd5) begin
-		// (a concatenation in the ?: would make it unsigned: m_16 zero-extended)
-		if (s14_s[6:0] == 7'd0) acc <= m_16;
-		else acc <= acc + m_16;
-		dbg_stb <= 1'b1; dbg_v <= s14_s[6:0]; dbg_out <= m_16;
+	x1_v <= w14_we && s14_s[9:7] == 3'd5;
+	x1_f <= s14_s[6:0] == 7'd0;
+	x1_m <= m_16;
+	x1_gl <= r_gl[c14_tg]; x1_gr <= r_gr[c14_tg]; x1_gs <= r_gs[c14_tg];
+	if (w14_we && s14_s[9:7] == 3'd5) begin dbg_stb <= 1'b1; dbg_v <= s14_s[6:0]; dbg_out <= m_16; end
+	x2_v <= x1_v; x2_f <= x1_f;
+	x2_l <= x1_m * $signed({ 1'b0, x1_gl });
+	x2_r <= x1_m * $signed({ 1'b0, x1_gr });
+	x2_s <= x1_m * $signed({ 1'b0, x1_gs });
+	if (x2_v) begin
+		acc_l <= (x2_f ? 26'sd0 : acc_l) + (x2_l >>> 15);
+		acc_r <= (x2_f ? 26'sd0 : acc_r) + (x2_r >>> 15);
+		acc_s <= (x2_f ? 26'sd0 : acc_s) + (x2_s >>> 15);
 	end
-	if (smp_wr) smp <= sat_hi ? 16'h7FFF : sat_lo ? 16'h8000 : acc_sh[15:0];
+	if (smp_wr) begin smp_l <= sat16(acc_l >>> mix_shift); smp_r <= sat16(acc_r >>> mix_shift); smp_s <= sat16(acc_s >>> mix_shift); end
 end
+function [15:0] sat16;
+	input signed [25:0] x;
+	sat16 = (!x[25] && (|x[24:15])) ? 16'h7FFF : (x[25] && !(&x[24:15])) ? 16'h8000 : x[15:0];
+endfunction
 
 endmodule

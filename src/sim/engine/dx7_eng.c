@@ -9,6 +9,7 @@ void dx7_eng_reset(dx7_eng_t *e)
 	memset(e, 0, sizeof *e);
 	for (int v = 0; v < DX7_NV; v++) e->fb_shift[v] = DX7_FB_OFF;
 	for (int s = 0; s < 6 * DX7_NV; s++) e->env[s].ix = 4;   /* done: level 0, no step */
+	for (int t = 0; t < DX7_NTG; t++) e->gl[t] = e->gr[t] = 32768;
 	e->mix_shift = 3;
 }
 
@@ -51,7 +52,9 @@ static void apply(dx7_eng_t *e, uint32_t a, uint32_t d)
 		case DX7C_PBASE: e->pbase[t] = (int32_t)d; break;
 		case DX7C_LFOP: e->lfop[t] = (int32_t)d; break;
 		case 2: case 3: case 4: e->pt[t][(a & 7) - 2] = d & 0x1ffffff; break;
-		default: break;
+		case DX7C_GL: e->gl[t] = d & 0x1ffff; break;
+		case DX7C_GR: e->gr[t] = d & 0x1ffff; break;
+		default: e->gs[t] = d & 0x1ffff; break;
 		}
 	} else if (a >= 0x2000 && a < 0x2100) {
 		int v = a & 127;
@@ -69,13 +72,17 @@ static void apply(dx7_eng_t *e, uint32_t a, uint32_t d)
 
 int16_t dx7_eng_sample(dx7_eng_t *e)
 {
-	int32_t acc = 0;
+	int32_t al = 0, ar = 0, as = 0;
+	uint32_t play[4] = { 0, 0, 0, 0 };
 	for (int v = 0; v < DX7_NV; v++) {
 		uint32_t freq[6];
 		uint16_t gain[6];
 		int t = e->tg[v];
 		for (int op = 0; op < 6; op++) {
 			int s = op * DX7_NV + v;
+			/* Dexed's isPlaying, on the state before this sample's step */
+			if ((dx7_algo_flags[e->algo[v]][op] & 4) && (e->env[s].ix < 4 || e->env[s].levels[3] > 0))
+				play[v >> 5] |= 1u << (v & 31);
 			int32_t level = dx7_egs_sample(&e->env[s]);
 			if (!e->opon[s]) level = 0;
 			else if (e->ams[s]) level = dx7_egs_am(level, e->pt[t][e->ams[s] - 1]);
@@ -86,10 +93,16 @@ int16_t dx7_eng_sample(dx7_eng_t *e)
 		int32_t y = dx7_ops_sample(&e->vs[v], e->algo[v], e->fb_shift[v], freq, gain) >> 4;
 		int16_t s16 = y < -(1 << 24) ? -32768 : y >= (1 << 24) ? 32767 : (int16_t)(y >> 9);
 		e->vout[v] = s16;
-		acc += s16;
+		al += (int32_t)((int64_t)s16 * e->gl[t] >> 15);
+		ar += (int32_t)((int64_t)s16 * e->gr[t] >> 15);
+		as += (int32_t)((int64_t)s16 * e->gs[t] >> 15);
 	}
-	acc >>= e->mix_shift;
-	e->out = acc > 32767 ? 32767 : acc < -32768 ? -32768 : (int16_t)acc;
+	al >>= e->mix_shift; ar >>= e->mix_shift; as >>= e->mix_shift;
+	e->out_l = al > 32767 ? 32767 : al < -32768 ? -32768 : (int16_t)al;
+	e->out_r = ar > 32767 ? 32767 : ar < -32768 ? -32768 : (int16_t)ar;
+	e->out_s = as > 32767 ? 32767 : as < -32768 ? -32768 : (int16_t)as;
+	e->out = e->out_l;
+	memcpy(e->play, play, sizeof play);
 	/* the batches committed by the end of the pass */
 	int k = e->q_commits;
 	while (k > 0 && e->q_n > 0) {

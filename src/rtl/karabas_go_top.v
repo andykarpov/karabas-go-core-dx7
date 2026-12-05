@@ -404,16 +404,6 @@ dx7_audio audio (
 // registers of clk_pix of the same PLL (25 / 75 MHz, related: the paths are timed)
 audio_peaks #(.PERIOD_BITS(20)) peaks (.clk(clk_sys), .audio_l(snd_l), .audio_r(snd_r), .cmd_wr(matrix_cmd_wr), .cmd(matrix_cmd));
 
-kg_pcm5102 #(.DIV_BITS(2)) dac (  // bck 3.1 MHz
-	.clk(clk_pix),
-	.reset(areset_pix),
-	.left(snd_l),
-	.right(snd_r),
-	.din(DAC_DAT),
-	.bck(DAC_BCK),
-	.lrck(DAC_LRCK)
-);
-
 // 48 kHz, the sample clock of the voice engine (aud_t): + 6 per clock of 25 MHz, modulo 3125 (exact)
 reg [11:0] aud_acc = 12'd0;
 reg aud_stb = 1'b0;
@@ -426,6 +416,46 @@ always @(posedge clk_pix) begin
 	end else
 		aud_acc <= aud_acc + 12'd6;
 end
+
+// ------------------------------------------------------------------ the PCM5102
+// At exactly 48 kHz as the engine and HDMI (the same crystal): 12.288 MHz = 256 fs = 75 MHz x 512 / 3125, by two
+// DCM_CLKGEN (D <= 256): 75 x 32 / 25 = 96 MHz, 96 x 16 / 125 = 12.288 MHz. History (board, 2026-12-05): from
+// clk_pix the DAC ran at 48.83 kHz (25 MHz / 512): a sample repeated ~828 times a second, sidebands on every note;
+// one DCM (75 x 29 / 177 = 48000.6 Hz) left a click every ~1.8 s (a repeated sample, heard even on a sine).
+// The pair goes over by a toggle: taken at aud_stb, held a whole sample, the DAC clock takes it after the
+// synchronised toggle (the clocks are locked in frequency, not in phase).
+wire clk_dac96_fx, clk_dac96, clk_dac_fx, clk_dac;
+DCM_CLKGEN #(.CLKIN_PERIOD(13.333), .CLKFX_MULTIPLY(32), .CLKFX_DIVIDE(25), .CLKFXDV_DIVIDE(2))
+	dcm_dac96 (.CLKIN(clk_sys), .RST(1'b0), .FREEZEDCM(1'b0), .PROGCLK(1'b0), .PROGDATA(1'b0), .PROGEN(1'b0),
+	.CLKFX(clk_dac96_fx), .CLKFX180(), .CLKFXDV(), .LOCKED(), .PROGDONE(), .STATUS());
+BUFG bufg_dac96 (.I(clk_dac96_fx), .O(clk_dac96));
+DCM_CLKGEN #(.CLKIN_PERIOD(10.417), .CLKFX_MULTIPLY(16), .CLKFX_DIVIDE(125), .CLKFXDV_DIVIDE(2))
+	dcm_dac (.CLKIN(clk_dac96), .RST(1'b0), .FREEZEDCM(1'b0), .PROGCLK(1'b0), .PROGDATA(1'b0), .PROGEN(1'b0),
+	.CLKFX(clk_dac_fx), .CLKFX180(), .CLKFXDV(), .LOCKED(), .PROGDONE(), .STATUS());
+BUFG bufg_dac (.I(clk_dac_fx), .O(clk_dac));
+wire areset_dac;
+kg_sync #(.W(1), .STAGES(2), .INIT(1'b1)) sync_areset_dac (.clk(clk_dac), .d(areset_async), .q(areset_dac));
+reg [15:0] dac_hl = 16'd0, dac_hr = 16'd0;
+reg dac_ht = 1'b0;
+always @(posedge clk_pix)
+	if (aud_stb) begin dac_hl <= snd_l; dac_hr <= snd_r; dac_ht <= ~dac_ht; end
+wire dac_ts;
+kg_sync #(.W(1)) sync_dac_t (.clk(clk_dac), .d(dac_ht), .q(dac_ts));
+reg dac_tp = 1'b0;
+reg [15:0] dac_l = 16'd0, dac_r = 16'd0;
+always @(posedge clk_dac) begin
+	dac_tp <= dac_ts;
+	if (dac_ts != dac_tp) begin dac_l <= dac_hl; dac_r <= dac_hr; end
+end
+kg_pcm5102 #(.DIV_BITS(1)) dac (  // 12.288 MHz / 256 = 48 kHz, bck 32 fs
+	.clk(clk_dac),
+	.reset(areset_dac),
+	.left(dac_l),
+	.right(dac_r),
+	.din(DAC_DAT),
+	.bck(DAC_BCK),
+	.lrck(DAC_LRCK)
+);
 
 // ------------------------------------------------------------------ VGA
 

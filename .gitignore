@@ -47,4 +47,5 @@ src/*.log
 src/*.html
 *.log
 src/sim/dexed_ref/ops_check
+src/sim/dexed_ref/mod_check
 src/sim/dexed_ref/*.o

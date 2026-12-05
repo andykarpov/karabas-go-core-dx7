@@ -28,6 +28,7 @@
 #include <vector>
 #include <algorithm>
 #include "Vdx7_tb.h"
+#include "engine/dx7_reverb.h"
 #include "verilated.h"
 #include "sdcard.h"
 
@@ -41,6 +42,7 @@ int main(int argc, char **argv) {
     uint64_t max_cycles = 100ull * 1000 * 1000;
     const char *shot = 0, *sram_path = 0;
     FILE *wav = 0; uint32_t wav_n = 0; int pcm_tp = 0;
+    int16_t rv_exp[8][2]; uint32_t rv_w = 0, rv_r_ = 0, rv_bad = 0, rv_nz = 0;
     uint32_t fb_pix = 0x4000, sw = 0;   // --sw hex: the OSD switches (byte n = item n)
     int io_log = 0;
     FILE *prof = 0;                       // --prof f: the last instruction fetch address every 256 clocks (prof.py)                       // --io N: print the first N MMIO accesses (not the console bytes)
@@ -246,10 +248,28 @@ int main(int argc, char **argv) {
             }
             prev_hs = hs; prev_vs = vs; prev_de = de;
         }
+        // the reverb against its C model: the send at the engine's sample, the wet 3 clocks after
+        {
+            if (t->rv_smp) {
+                dx7_reverb_set(t->rv_en, t->rv_fb, t->rv_damp1, t->rv_wet);
+                int16_t o[2];
+                dx7_reverb_sample((int16_t)t->rv_send, o);
+                rv_exp[rv_w & 7][0] = o[0]; rv_exp[rv_w & 7][1] = o[1]; rv_w++;
+            }
+            if (t->rv_stb) {
+                const int16_t l = (int16_t)t->rv_l, rr = (int16_t)t->rv_r;
+                if (rv_r_ < rv_w && (l != rv_exp[rv_r_ & 7][0] || rr != rv_exp[rv_r_ & 7][1]) && rv_bad++ < 5)
+                    fprintf(stderr, "reverb sample %u: rtl %d %d, model %d %d\n", rv_r_, l, rr, rv_exp[rv_r_ & 7][0], rv_exp[rv_r_ & 7][1]);
+                if (l || rr) rv_nz++;
+                rv_r_++;
+            }
+        }
         if (wav && t->pcm_t != pcm_tp) { int16_t p[2] = { (int16_t)t->pcm_l, (int16_t)t->pcm_r }; fwrite(p, 2, 2, wav); wav_n++; }
         pcm_tp = t->pcm_t;
         if (t->dbg_exit & 0x100) { printf("EXIT %d\n", t->dbg_exit & 0xff); done = true; }
     }
+    fprintf(stderr, "reverb: %u samples (%u not 0), %u mismatches with the C model, %u blocks late\n", rv_r_, rv_nz, rv_bad,
+            (unsigned)t->rv_over);
     if (wav) {
         uint8_t h[44] = "RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0\x80\xbb\0\0\0\xee\x02\0\x04\0\x10\0data";
         uint32_t b = wav_n * 4, a = 36 + b; memcpy(&h[4], &a, 4); memcpy(&h[40], &b, 4);

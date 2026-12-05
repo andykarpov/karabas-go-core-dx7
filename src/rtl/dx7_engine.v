@@ -15,9 +15,14 @@
      0x1014 R STAT: bit 0 the interrupt, bit 2 run
      0x1020 W CADR / 0x1024 W CDAT / 0x1028 W commit, R free entries / 0x102C W MIX shift / 0x1030 R {late, lost}:
        the FM engine's command queue (dx7_fm.v; src/fw/dx7_engine.h DX7C_*)
+     0x1034 W RVB: bit 0 the reverb on; R: blocks the reverb did not finish in time (dx7_reverb.v)
+     0x1038 W RVP: bits 14..0 the combs' feedback, 30..16 their damp1 (Q15) / 0x103C W RVW: the wet gain (Q15, 16 bits)
+     0x1040..0x104C R PLAY: voices 32 w .. 32 w + 31 playing (Ф3; Dexed's isPlaying)
+   Ф3: the mix is stereo (gains per TG, DX7C_GL / GR / GS); the send sum (smp_s) goes to the reverb (dx7_reverb.v:
+   its lines in the SDRAM, the port below), whose wet output is added to the mix (64 samples later).
    The tick: every TICK strobes while run (counted from the write of CTRL that starts it) the interrupt rises; ACK
    drops it. The test tone: a square wave of 64 samples a period (750 Hz), +-2048, both channels.
-   SDRAM: not used yet (m_cyc 0). */
+   SDRAM: the reverb's lines (dx7_reverb.v RVB_BASE). */
 module dx7_engine (
 	input  wire        clk,
 	input  wire        reset,
@@ -32,17 +37,15 @@ module dx7_engine (
 	output reg  signed [15:0] pcm_l = 16'sd0,
 	output reg  signed [15:0] pcm_r = 16'sd0,
 	output reg         pcm_t = 1'b0,
-	// the SDRAM (later: the reverb lines)
+	// the SDRAM: the reverb's lines
 	output wire        m_cyc,
+	output wire        m_we,
 	output wire [24:2] m_adr,
 	output wire [2:0]  m_cti,
+	output wire [31:0] m_wdat,
 	input  wire        m_ack,
 	input  wire [31:0] m_dat
 );
-
-assign m_cyc = 1'b0;
-assign m_adr = 23'd0;
-assign m_cti = 3'd0;
 
 wire w_ctl  = cpu_we & cpu_adr[12] & (cpu_adr[11:2] == 10'd0);
 wire w_tick = cpu_we & cpu_adr[12] & (cpu_adr[11:2] == 10'd1);
@@ -51,21 +54,46 @@ wire w_cadr = cpu_we & cpu_adr[12] & (cpu_adr[11:2] == 10'd8);
 wire w_cdat = cpu_we & cpu_adr[12] & (cpu_adr[11:2] == 10'd9);
 wire w_cmt  = cpu_we & cpu_adr[12] & (cpu_adr[11:2] == 10'd10);
 wire w_mix  = cpu_we & cpu_adr[12] & (cpu_adr[11:2] == 10'd11);
+wire w_rvb  = cpu_we & cpu_adr[12] & (cpu_adr[11:2] == 10'd13);
+wire w_rvp  = cpu_we & cpu_adr[12] & (cpu_adr[11:2] == 10'd14);
+wire w_rvw  = cpu_we & cpu_adr[12] & (cpu_adr[11:2] == 10'd15);
 
 // the FM engine (Ф2)
 reg  [2:0]  mix_shift = 3'd3;
 wire [9:0]  q_free;
 wire [15:0] q_lost, fm_late;
-wire signed [15:0] fm_smp;
+wire signed [15:0] fm_l, fm_r;
+wire signed [15:0] fm_s;
+wire [127:0] fm_play;
 wire        fm_wr;
 reg         fm_wr_d = 1'b0;
 dx7_fm fm (
 	.clk(clk), .reset(reset),
 	.cadr_we(w_cadr), .cdat_we(w_cdat), .commit_we(w_cmt), .cpu_dat(cpu_dat),
 	.q_free(q_free), .q_lost(q_lost), .mix_shift(mix_shift),
-	.smp_stb(smp_stb), .smp(fm_smp), .smp_wr(fm_wr), .late(fm_late),
+	.smp_stb(smp_stb), .smp_l(fm_l), .smp_r(fm_r), .smp_s(fm_s), .play(fm_play), .smp_wr(fm_wr), .late(fm_late),
 	.dbg_stb(), .dbg_v(), .dbg_out()
 );
+
+// the reverb (Ф3)
+reg rv_en = 1'b0;
+reg [14:0] rv_fb = 15'd27525;
+reg [14:0] rv_damp1 = 15'd6554;
+reg [15:0] rv_wet = 16'd16384;
+wire [15:0] rv_over;
+wire rv_stb;
+wire signed [15:0] rv_l;
+wire signed [15:0] rv_r;
+dx7_reverb reverb (
+	.clk(clk), .reset(reset),
+	.en(rv_en), .fb(rv_fb), .damp1(rv_damp1), .wet(rv_wet), .overrun(rv_over),
+	.smp_stb(fm_wr_d), .send(fm_s), .wet_stb(rv_stb), .wet_l(rv_l), .wet_r(rv_r),
+	.m_cyc(m_cyc), .m_we(m_we), .m_adr(m_adr), .m_cti(m_cti), .m_wdat(m_wdat), .m_ack(m_ack), .m_dat(m_dat)
+);
+wire signed [16:0] mix_l = fm_l + rv_l, mix_r = fm_r + rv_r;
+function signed [15:0] sat17(input signed [16:0] v);
+	sat17 = (v[16] == v[15]) ? v[15:0] : v[16] ? -16'sd32768 : 16'sd32767;
+endfunction
 
 reg run = 1'b0, tone = 1'b0, pending = 1'b0;
 reg [15:0] tick_len = 16'd64, tick_cnt = 16'd0;
@@ -75,19 +103,24 @@ reg [5:0] ph = 6'd0;
 assign irq = run & pending;
 
 always @(*)
-	case (cpu_adr[5:2])
-	4'd3: cpu_q = late;
-	4'd4: cpu_q = nsmp;
-	4'd5: cpu_q = { 29'd0, run, 1'b0, irq };
-	4'd10: cpu_q = { 22'd0, q_free };
-	4'd12: cpu_q = { fm_late, q_lost };
+	case (cpu_adr[6:2])
+	5'd3: cpu_q = late;
+	5'd4: cpu_q = nsmp;
+	5'd5: cpu_q = { 29'd0, run, 1'b0, irq };
+	5'd10: cpu_q = { 22'd0, q_free };
+	5'd12: cpu_q = { fm_late, q_lost };
+	5'd13: cpu_q = { 16'd0, rv_over };
+	5'd16: cpu_q = fm_play[31:0];
+	5'd17: cpu_q = fm_play[63:32];
+	5'd18: cpu_q = fm_play[95:64];
+	5'd19: cpu_q = fm_play[127:96];
 	default: cpu_q = 32'd0;
 	endcase
 
 always @(posedge clk)
 	if (reset) begin
 		run <= 1'b0; tone <= 1'b0; pending <= 1'b0; tick_len <= 16'd64; tick_cnt <= 16'd0;
-		late <= 32'd0; nsmp <= 32'd0; ph <= 6'd0;
+		late <= 32'd0; nsmp <= 32'd0; ph <= 6'd0; rv_en <= 1'b0;
 	end else begin
 		if (w_tick) tick_len <= (cpu_dat[15:0] == 16'd0) ? 16'd1 : cpu_dat[15:0];
 		if (w_ctl) begin
@@ -96,11 +129,15 @@ always @(posedge clk)
 		end
 		if (w_ack) pending <= 1'b0;
 		if (w_mix) mix_shift <= cpu_dat[2:0];
-		// the sample out when the engine's pass is done (fm_smp follows fm_wr by a clock)
+		if (w_rvb) rv_en <= cpu_dat[0];
+		if (w_rvp) begin rv_fb <= cpu_dat[14:0]; rv_damp1 <= cpu_dat[30:16]; end
+		if (w_rvw) rv_wet <= cpu_dat[15:0];
+		// the sample out when the engine's pass is done (fm_smp follows fm_wr by a clock) and the reverb has added
+		// its wet sample (3 clocks)
 		fm_wr_d <= fm_wr;
-		if (fm_wr_d) begin
-			pcm_l <= tone ? (ph[5] ? -16'sd2048 : 16'sd2048) : fm_smp;
-			pcm_r <= tone ? (ph[5] ? -16'sd2048 : 16'sd2048) : fm_smp;
+		if (rv_stb) begin
+			pcm_l <= tone ? (ph[5] ? -16'sd2048 : 16'sd2048) : sat17(mix_l);
+			pcm_r <= tone ? (ph[5] ? -16'sd2048 : 16'sd2048) : sat17(mix_r);
 			pcm_t <= ~pcm_t;
 		end
 		if (smp_stb) begin

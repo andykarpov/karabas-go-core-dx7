@@ -170,9 +170,10 @@ reg [7:0] ld_d = 8'd0;
 assign ld_ready = ~ld_pend;
 
 // the voice engine (its instance after the MMIO decode)
-wire v_irq, v_cyc, v_ack;
+wire v_irq, v_cyc, v_we, v_ack;
 wire [24:2] v_adr;
 wire [2:0] v_cti;
+wire [31:0] v_wdat;
 wire [31:0] v_q;
 
 // ------------------------------------------------------------------ CPU
@@ -240,7 +241,7 @@ always @(*) begin
 	O_D: begin sd_cyc = d_req; sd_we = d_we; sd_sel = d_sel; sd_adr = d_adr[22:0]; sd_cti = d_cti; sd_wdat = d_dat_o; end
 	O_I: begin sd_cyc = i_req; sd_we = 1'b0; sd_sel = 4'hF; sd_adr = i_adr[22:0]; sd_cti = i_cti; end
 	O_LD: begin sd_cyc = ld_pend; sd_we = 1'b1; sd_sel = 4'b0001 << ld_a[1:0]; sd_adr = ld_a[24:2]; sd_cti = 3'd0; sd_wdat = {4{ld_d}}; end
-	O_V: begin sd_cyc = v_cyc; sd_adr = v_adr; sd_cti = v_cti; end
+	O_V: begin sd_cyc = v_cyc; sd_we = v_we; sd_adr = v_adr; sd_cti = v_cti; sd_wdat = v_wdat; end
 	default: ;
 	endcase
 end
@@ -251,9 +252,10 @@ always @(posedge clk) begin
 		own <= ld_pend ? O_LD : O_NONE;
 		if (own == O_LD && sd_ack) own <= O_NONE;
 	end else if (own == O_NONE) begin
-		if (v_cyc) own <= O_V;
-		else if (d_req && d_sd) own <= O_D;
+		// the engine (the reverb's lines) last: it drops cyc between its transactions and has time
+		if (d_req && d_sd) own <= O_D;
 		else if (i_req) own <= O_I;
+		else if (v_cyc) own <= O_V;
 	end else if (sd_ack && sd_cti != 3'b010)
 		own <= O_NONE;
 end
@@ -393,7 +395,7 @@ dx7_engine engine (
 	.clk(clk), .reset(cpu_reset),
 	.cpu_we(io_go & d_we & v_win), .cpu_adr({ d_adr[11], d_adr[9:0] }), .cpu_dat(d_dat_o), .cpu_q(v_q), .irq(v_irq),
 	.smp_stb(aud_s != aud_p), .pcm_l(pcm_l), .pcm_r(pcm_r), .pcm_t(pcm_t),
-	.m_cyc(v_cyc), .m_adr(v_adr), .m_cti(v_cti), .m_ack(v_ack), .m_dat(sd_dat)
+	.m_cyc(v_cyc), .m_we(v_we), .m_adr(v_adr), .m_cti(v_cti), .m_wdat(v_wdat), .m_ack(v_ack), .m_dat(sd_dat)
 );
 assign v_ack = (own == O_V) & sd_ack;
 

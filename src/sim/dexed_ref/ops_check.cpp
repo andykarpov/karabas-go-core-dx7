@@ -277,6 +277,7 @@ static void push_note(dx7_eng_t *e, int v, int t, const uint8_t *patch, int note
     dx7_eng_push(e, DX7C_KEYON(v), sync);
 }
 
+static long nplay_true;   // samples where Dexed's isPlaying was true (the check is not vacuous)
 static long engine_patch(uint8_t *patch, const std::vector<Ev> &evs, long frames, long *samples, int v, int t) {
     Controllers ctrls;
     ctrls.masterTune = 0;
@@ -297,6 +298,7 @@ static long engine_patch(uint8_t *patch, const std::vector<Ev> &evs, long frames
     dx7_eng_reset(&eng);
     long bad = 0;
     int16_t ref = 0;   // Dexed's sample i - 1: the engine's pass i gives it (batch i - 1 acts from pass i)
+    int refp = 0;      // Dexed's isPlaying() before compute(i - 1) = the engine's play map of pass i (Ф3)
     for (long i = 0; i <= frames; i++) {
         if (i < frames) {
             for (size_t k = 0; k < evs.size(); k++)
@@ -334,12 +336,16 @@ static long engine_patch(uint8_t *patch, const std::vector<Ev> &evs, long frames
         dx7_eng_sample(&eng);
         if (i > 0) {
             if (eng.vout[v] != ref) { if (bad < 3) fprintf(stderr, "  sample %ld: dexed %d engine %d\n", i - 1, ref, eng.vout[v]); bad++; }
+            const int ep = (eng.play[v >> 5] >> (v & 31)) & 1;
+            if (ep != refp) { if (bad < 3) fprintf(stderr, "  sample %ld: dexed isPlaying %d engine play %d\n", i - 1, refp, ep); bad++; }
+            nplay_true += refp;
             (*samples)++;
         }
         if (eng.q_lost) { fprintf(stderr, "queue overflow\n"); bad++; break; }
         if (i < frames) {
             AlignedBuf<int32_t, N> buf;
             buf.get()[0] = 0;
+            refp = dn.isPlaying();
             dn.compute(buf.get(), lv, ld, &ctrls);
             int32_t val = buf.get()[0] >> 4;
             ref = val < -(1 << 24) ? -32768 : val >= (1 << 24) ? 32767 : (int16_t)(val >> 9);
@@ -404,11 +410,18 @@ int main(int argc, char **argv) {
                 if (tt >= fr) break;
                 evs.push_back({ tt, rr(3) != 0 ? (int)(evs.back().on == 0) : 1, 12 + rr(108), rr(128) });
             }
+            if (k % 3 == 0) {   // a release that ends (L4 0, fast R4): isPlaying goes false
+                for (int op = 0; op < 6; op++) { patch[op * 21 + 7] = 0; patch[op * 21 + 3] = 60 + rr(40); }
+                evs.resize(1);
+                evs.push_back({ 100 + rr(2000), 0, evs[0].note, 0 });
+                if (rr(2)) evs.push_back({ evs[1].at + 2000 + rr(4000), 1, 12 + rr(108), rr(128) });
+            }
             long e = engine_patch(patch, evs, fr, &samples, rr(128), rr(8));
             runs++;
             if (e) { badruns++; bad += e; fprintf(stderr, "engine patch %d (algo %d fb %d): %ld\n", k, patch[134] + 1, patch[135], e); }
         }
-        printf("engine_check: %ld random runs, %ld samples, %ld mismatching samples in %ld runs\n", runs, samples, bad, badruns);
+        printf("engine_check: %ld random runs, %ld samples, %ld mismatching samples in %ld runs; isPlaying true %ld, false %ld\n",
+               runs, samples, bad, badruns, nplay_true, samples - nplay_true);
         return bad ? 1 : 0;
     }
     if (!strcmp(argv[1], "--random") && argc == 4) {
