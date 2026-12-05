@@ -1,0 +1,7 @@
+[submodule "upstream/tangnano-dx7"]
+	path = upstream/tangnano-dx7
+	url = https://github.com/deadfatty/tangnano-dx7
+[submodule "upstream/dexed"]
+	path = upstream/dexed
+	url = https://github.com/asb2m10/dexed
+	shallow = true
