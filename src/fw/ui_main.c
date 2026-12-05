@@ -187,6 +187,11 @@ static const struct { uint16_t f; int16_t x, y; uint8_t b; int8_t w; const char 
 	{ 160, 566, 221, 1, 0, 0 }, { 161, 566, 221, 0, 0, 0 }, { 163, 600, 400, 0, 0, "ui-lib-saveas" },
 	{ 165, 346, 261, 1, 0, 0 }, { 166, 346, 261, 0, 0, 0 }, { 169, 600, 400, 0, 0, "ui-lib-saved" },
 	{ 172, 120, 12, 1, 0, 0 }, { 173, 120, 12, 0, 0, 0 }, { 176, 320, 240, 0, 0, "ui-perf-end" },
+	/* VOICE of TG2 (its header first), OP6 selected; the algorithm + 1 (the wheel); a drag of OP6's point 2 */
+	{ 177, 100, 34, 1, 0, 0 }, { 178, 100, 34, 0, 0, 0 },
+	{ 179, 230, 12, 1, 0, 0 }, { 180, 230, 12, 0, 0, 0 },
+	{ 182, 210, 194, 1, 0, 0 }, { 183, 210, 194, 0, 0, 0 }, { 185, 600, 460, 0, 0, "ui-voice-op6" },
+	{ 187, 170, 38, 0, 1, 0 }, { 189, 600, 460, 0, 0, "ui-voice-alg6" },
 };
 
 void ui_bench_input(uint32_t frame, kg_mouse_t *m)

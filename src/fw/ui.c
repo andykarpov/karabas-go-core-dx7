@@ -192,7 +192,7 @@ int ui_num(int id, int x, int y, int w, int *v, int lo, int hi, const char *(*fm
 	if (*v > hi) *v = hi;
 	const char *s = fmt ? fmt(*v) : ui_fmt_d(*v);
 	if (ui_changed(id, ui_hashi(ui_hashs(ui_hashi(0, st), s), font)))
-		ui_field_draw(x, y, w, s, st, font, 'r');
+		ui_field_draw(x, y, w, s, st, font, ui.align ? ui.align : 'r');
 	return *v != old;
 }
 

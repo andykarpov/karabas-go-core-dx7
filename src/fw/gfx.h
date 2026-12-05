@@ -9,5 +9,6 @@ void gfx_fill(int x, int y, int w, int h, uint8_t c);
 void gfx_hline(int x, int y, int w, uint8_t c);
 void gfx_vline(int x, int y, int h, uint8_t c);
 void gfx_rect(int x, int y, int w, int h, uint8_t c);
+void gfx_line(int x0, int y0, int x1, int y1, uint8_t c);   /* Ф4: Bresenham, clipped to the picture */
 int gfx_text(int x, int y, const char *s, uint8_t fg, int bg, int font);   /* bg < 0: transparent; returns the end x */
 int gfx_font_h(int font);

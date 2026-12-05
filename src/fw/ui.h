@@ -31,6 +31,7 @@ typedef struct {
 	int ctrl;                                    /* Ctrl is held */
 	int dirty_all;                               /* the screen was repainted: every widget draws again */
 	int cursor;
+	int align;                                   /* ui_num's text: 0 / 'r' right, 'c' centre, 'l' left */
 } ui_t;
 extern ui_t ui;
 
