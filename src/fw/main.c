@@ -14,6 +14,7 @@
 #include "mmio.h"
 #include "dx7_engine.h"
 #include "dx7_tg.h"
+#include "dx7_reverb.h"
 
 enum { C_BG, C_PANEL, C_TEXT, C_DIM, C_ACCENT, C_FRAME, C_OK };
 static const uint32_t pal[] = { 0x101418, 0x1e252c, 0xd8dee4, 0x7c8894, 0xf0a030, 0x3a4652, 0x60c060 };
@@ -191,6 +192,20 @@ int main(void)
 	DX7E(DX7E_CTRL_OFS) = ctrl;
 	irq_on();
 
+	if (bench) {
+		/* Ф3 step 2: the cost of a CPU reverb (Freeverb stereo, blocks of 64 as the tick): ISS marks 1 -> 2 */
+		static int16_t rin[64], rout[128];
+		if (dx7_reverb_init() == 0) {
+			uint32_t r = 1;
+			kg_mark(1);
+			for (int b = 0; b < 75; b++) {
+				for (int j = 0; j < 64; j++) { r = r * 1103515245u + 12345u; rin[j] = (int16_t)(r >> 16); }
+				dx7_reverb_block(rin, rout, 64);
+			}
+			kg_mark(2);
+			printf("reverb: 4800 samples, out %d %d\n", rout[0], rout[127]);
+		}
+	}
 	dx7_tg_init(&tg, 0, 0, 128);
 	scan_banks();
 	select_bank(nb ? 0 : -1);
