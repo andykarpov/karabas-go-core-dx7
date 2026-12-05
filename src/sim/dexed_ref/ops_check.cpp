@@ -1,4 +1,4 @@
-// ops_check - the C model of the operators (src/sim/engine/dx7_ops.c) against Dexed EngineMkI at N = 1, bit
+// ops_check - the C model of the operators and envelopes (src/sim/engine/dx7_ops.c, dx7_egs.c) against Dexed EngineMkI at N = 1, bit
 // for bit, at 48 kHz (built from dexed_ref.cpp's front). Derived from: dexed_ref - host reference renderer for the DX7 core (karabas-go-core-dx7, GPL-3).
 // One voice of a 32-voice .syx bulk dump, one note, rendered by Dexed's own
 // EngineMkI + msfa code (upstream/dexed), the model tangnano-dx7's RTL ports.
@@ -92,19 +92,27 @@ static int tables(const char *logf, const char *expf) {
 
 extern "C" {
 #include "../engine/dx7_ops.h"
+#include "../engine/dx7_egs.h"
 }
+#include <cmath>
 
-// karabas: an EngineMkI that also runs the C model of the operators (src/sim/engine/dx7_ops.c) on the same
-// inputs, sample by sample, and compares the outputs bit for bit (Dexed built with N = 1).
+// karabas: an EngineMkI that also runs the C model (src/sim/engine: the operators on Dexed's frequencies and the
+// model's own envelopes + amplitude modulation) and compares the levels and the outputs bit for bit (N = 1).
+// Built with -Dprivate=public to read Dx7Note's envelope configuration (the CPU's part of a note on).
 struct CheckEngine : public EngineMkI {
     dx7_voice_t v;
-    long n = 0, bad = 0;
+    long n = 0, bad = 0, badenv = 0;
+    int32_t mylevel[6];     // the model's envelope level after the amplitude modulation, this sample
     CheckEngine() { memset(&v, 0, sizeof v); }
     void render(int32_t *output, FmOpParams *params, int algorithm, int32_t *fb_buf, int32_t fb_shift) override {
         uint32_t fr[6]; uint16_t g[6];
         for (int op = 0; op < 6; op++) {
             fr[op] = (uint32_t)params[op].freq;
-            g[op] = (uint16_t)(16384 - (params[op].level_in >> 14));
+            g[op] = dx7_egs_gain(mylevel[op]);     // the model's own envelope, not Dexed's
+            if (mylevel[op] != params[op].level_in) {
+                if (badenv < 3) fprintf(stderr, "  sample %ld op %d: dexed level %d model %d\n", n, 6 - op, params[op].level_in, mylevel[op]);
+                badenv++;
+            }
         }
         int32_t mine = dx7_ops_sample(&v, algorithm, fb_shift, fr, g);
         EngineMkI::render(output, params, algorithm, fb_buf, fb_shift);
@@ -138,17 +146,43 @@ static long run(const uint8_t *bank, int voice, int note, int algo, int fb, long
     memset(mem, 0, sizeof mem);
     Dx7Note &dn = *new (mem) Dx7Note(std::make_shared<StdTuning>(), nullptr);
     dn.init(patch, note, 100, 1, &ctrls);
+    dx7_env_t env[6];
+    auto env_from_dexed = [&]() {   // the CPU's part: what Dx7Note::init computed per operator
+        for (int op = 0; op < 6; op++) {
+            uint8_t r[4], l[4];
+            for (int k = 0; k < 4; k++) { r[k] = dn.env_[op].rates_[k]; l[k] = dn.env_[op].levels_[k]; }
+            dx7_egs_init(&env[op], r, l, dn.env_[op].outlevel_, dn.env_[op].rate_scaling_);
+        }
+    };
+    env_from_dexed();
     for (long i = 0; i < frames; i++) {
-        if (i == keyoff) dn.keyup();
-        if (i == frames / 2 + keyoff / 2) dn.init(patch, note + 7, 64, 1, &ctrls);   // re-trigger: the state carries over
+        if (i == keyoff) { dn.keyup(); for (int op = 0; op < 6; op++) dx7_egs_keyup(&env[op]); }
+        if (i == frames / 2 + keyoff / 2) { dn.init(patch, note + 7, 64, 1, &ctrls); env_from_dexed(); }   // re-trigger
         AlignedBuf<int32_t, N> buf;
         buf.get()[0] = 0;
         int32_t lv = lfo.getsample(), ld = lfo.getdelay();
+        // the amplitude modulation as Dx7Note::compute (the CPU's part: pt per operator)
+        uint32_t lfo_inv = (1 << 24) - lv;
+        uint32_t amod_1 = (uint32_t)(((int64_t)dn.ampmoddepth_ * (int64_t)ld) >> 8);
+        amod_1 = (uint32_t)(((int64_t)amod_1 * (int64_t)lfo_inv) >> 24);
+        uint32_t amod_2 = (uint32_t)(((int64_t)ctrls.amp_mod * (int64_t)lfo_inv) >> 7);
+        uint32_t amd = std::max(amod_1, amod_2);
+        uint32_t amod_3 = (ctrls.eg_mod + 1) << 17;
+        amd = std::max((uint32_t)((1 << 24) - amod_3), amd);
+        for (int op = 0; op < 6; op++) {
+            uint32_t pt = 0;
+            if (dn.ampmodsens_[op] != 0) {
+                uint32_t sensamp = (uint32_t)(((uint64_t)amd) * ((uint64_t)dn.ampmodsens_[op]) >> 24);
+                pt = exp(((float)sensamp) / 262144 * 0.07 + 12.2);
+            }
+            engine.mylevel[op] = dx7_egs_am(dx7_egs_sample(&env[op]), pt);
+        }
         dn.compute(buf.get(), lv, ld, &ctrls);
     }
     dn.~Dx7Note();
     *samples += engine.n;
-    return engine.bad;
+    if (engine.badenv) fprintf(stderr, "  envelope: %ld mismatching operator samples\n", engine.badenv);
+    return engine.bad + engine.badenv;
 }
 
 int main(int argc, char **argv) {
