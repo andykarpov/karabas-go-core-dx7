@@ -412,14 +412,23 @@ always @(posedge clk) begin
 end
 reg  [29:0] s7_lev, s8_lev, s9_lev;
 reg  [24:0] s7_pt;
-reg  [54:0] s8_pr, s9_pr;
+// level * pt in 17 x 17 parts (one DSP48A1 each, registered at S8), summed at S9: the 30 x 25 product in one
+// clock did not meet 75 MHz (a DSP cascade, -1.8 ns)
+reg  [33:0] s8_ll, s8_hl, s8_lh;
+reg  [20:0] s8_hh;
+reg  [54:0] s9_pr;
 reg  [15:0] s10_gain;
 wire signed [31:0] e9_lam = $signed({ 2'd0, s9_lev }) - $signed({ 1'b0, s9_pr[54:24] });   // level - (level * pt >> 24)
 wire signed [31:0] e9_l = s9_on ? e9_lam : 32'sd0;
 always @(posedge clk) begin
 	s7_lev <= s6_lev; s7_pt <= s6_pt;
-	s8_pr <= s7_lev * s7_pt; s8_lev <= s7_lev;
-	s9_pr <= s8_pr; s9_lev <= s8_lev;
+	s8_ll <= s7_lev[16:0] * s7_pt[16:0];
+	s8_hl <= s7_lev[29:17] * s7_pt[16:0];
+	s8_lh <= s7_lev[16:0] * s7_pt[24:17];
+	s8_hh <= s7_lev[29:17] * s7_pt[24:17];
+	s8_lev <= s7_lev;
+	s9_pr <= { 21'd0, s8_ll } + { 4'd0, s8_hl, 17'd0 } + { 4'd0, s8_lh, 17'd0 } + { s8_hh, 34'd0 };
+	s9_lev <= s8_lev;
 	s10_gain <= 16'd16384 - e9_l[29:14];
 end
 
