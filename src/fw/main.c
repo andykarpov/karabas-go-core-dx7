@@ -160,6 +160,7 @@ static void select_bank(int b)
 static uint8_t sx[4200];
 static int sx_n, in_sx;
 static uint8_t msg[3];
+static volatile uint8_t last_msg[3];   /* the last message that is not a note on / off (the check screen) */
 static int msg_n, msg_need;
 static volatile unsigned nmidi, nnotes, nsx;
 
@@ -200,6 +201,7 @@ static void midi_byte(uint8_t b)
 	if (!msg_need) return;
 	msg[msg_n++] = b;
 	if (msg_n < msg_need) return;
+	if ((msg[0] & 0xE0) != 0x80) { last_msg[0] = msg[0]; last_msg[1] = msg[1]; last_msg[2] = msg_n > 2 ? msg[2] : 0; }
 	if ((msg[0] & 0xF0) == 0xC0) pc_req = (msg[1] & 31) + 1;
 	else { if ((msg[0] & 0xF0) == 0x90 && msg[2]) nnotes++; dx7_tg_midi(&tg, msg, msg_n); }
 	msg_n = 1;   /* running status */
@@ -346,6 +348,10 @@ int main(void)
 		snprintf(buf, sizeof buf, "voice sum >> %d   (- / =; 0 = Dexed's level, may clip)", mix);
 		row(200, "mix", buf);
 		row(180, "status", status[0] ? status : "-");
+		snprintf(buf, sizeof buf, "last %02X %02X %02X  wheel %d  pitch_mod %d  lfop %ld  pt1 %lu",
+		         last_msg[0], last_msg[1], last_msg[2], tg.ctrl.modwheel_cc, tg.ctrl.pitch_mod,
+		         (long)tg.mod_out.lfop, (unsigned long)tg.mod_out.pt[0]);
+		row(220, "control", buf);
 
 		if (bench && frame == 3) kg_shot("f2");
 		if (bench && frame == 60) {
