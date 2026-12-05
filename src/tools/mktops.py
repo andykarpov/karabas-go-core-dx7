@@ -12,8 +12,8 @@ Mini (before rev.G): MCU_SCK not on a clock pin (no BUFG), 4 MCU_IO, sigma-delta
 Go: VGA 8:8:8 with V_CLK (inverted clk_pix) instead of HDMI (the 48 kHz sample clock of the voice engine stays),
   the FT812 off the video bus (FT_OE_N = 1), the MCU link on MCU_SPI_*, DAC_LRCK / DAC_MUTE, the floppy connector
   unused (its outputs 0), the SDRAM /CS hard wired (FLASH_CS_N = 1: the flash chip), no FT_CLK_OUT, no ADC.
-Both: the SAM2695 synth is held in reset (MIDI_RESET_N = 0, MIDI_CLK = 0): ft2-clone has no MIDI out (MIDI_TX
-  idle), and on Mini G the firmware owns its reset.
+Both: the SAM2695 synth is held in reset (MIDI_RESET_N = 0, MIDI_CLK = 0): MIDI_TX = the DIN MIDI
+  out of the firmware, and on Mini G the firmware owns its reset.
 """
 import os
 import sys
@@ -191,7 +191,7 @@ GO_PORTS = "module karabas_go_top (\n" + COMMON_PORTS_HEAD + """
 
 """ + FLASH_PORTS
 
-HEADER_G = " FastTracker II core for Karabas Mini rev.G (HDMI, PCM5102, PCM1808): dx7_soc"
+HEADER_G = " DX7 x8 core for Karabas Mini rev.G (HDMI, PCM5102, PCM1808): dx7_soc"
 
 MCU_SCK_G = """wire mcu_sck_ibufg, mcu_sck;
 IBUFG ibufg_mcu_sck (.I(MCU_SCK), .O(mcu_sck_ibufg));
@@ -211,14 +211,14 @@ PCM_OUT = """	.din(DAC_DAT),
 def common(s):
     s = sub(s, "assign ESP32_SPI_CS_N = 1'b1;\n", "assign ESP_RESET_N = 1'bz;\nassign ESP_BOOT_N = 1'bz;\n", "ESP")
     s = sub(s, MCU_SCK_G, MCU_SCK_OLD, "MCU_SCK")
-    s = sub(s, "assign MIDI_TX = 1'b1;\n",
-            "assign MIDI_TX = 1'b1;\n// the SAM2695 synth: held in reset, no clock (nothing plays it)\n"
+    s = sub(s, "assign MIDI_TX = midi_tx;\n",
+            "assign MIDI_TX = midi_tx;\n// the SAM2695 synth: held in reset, no clock (the DX7 core plays itself)\n"
             "assign MIDI_RESET_N = 1'b0;\nassign MIDI_CLK = 1'b0;\n", "MIDI")
     return s
 
 
 def mini(s):
-    s = sub(s, HEADER_G, " FastTracker II core for Karabas Mini before rev.G (HDMI, sigma-delta audio, PCM1808). Made by\n"
+    s = sub(s, HEADER_G, " DX7 x8 core for Karabas Mini before rev.G (HDMI, sigma-delta audio, PCM1808). Made by\n"
             " tools/mktops.py from karabas_minig_top.v (do not edit: change that one and run it): the same except the\n"
             " pins, the MCU link (MCU_SCK not on a clock pin), the audio (AUDIO_L / AUDIO_R), the SAM2695 held in reset.\n"
             " dx7_soc", "header")
@@ -235,7 +235,7 @@ def mini(s):
 
 
 def go(s):
-    s = sub(s, HEADER_G, " FastTracker II core for Karabas Go (VGA, PCM5102). Made by tools/mktops.py from karabas_minig_top.v\n"
+    s = sub(s, HEADER_G, " DX7 x8 core for Karabas Go (VGA, PCM5102). Made by tools/mktops.py from karabas_minig_top.v\n"
             " (do not edit: change that one and run it): the same except the pins, the MCU link (MCU_SCK not on a\n"
             " clock pin) and the video: 24 bit RGB to the VGA DAC with its pixel clock on V_CLK (inverted clk_pix), the\n"
             " FT812 off that bus (FT_OE_N = 1), no HDMI. No ADC. The floppy connector is not used (its outputs 0), the\n"

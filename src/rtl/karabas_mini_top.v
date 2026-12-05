@@ -2,10 +2,10 @@
 `default_nettype wire
 
 /*
- FastTracker II core for Karabas Mini before rev.G (HDMI, sigma-delta audio, PCM1808). Made by
+ DX7 x8 core for Karabas Mini before rev.G (HDMI, sigma-delta audio, PCM1808). Made by
  tools/mktops.py from karabas_minig_top.v (do not edit: change that one and run it): the same except the
  pins, the MCU link (MCU_SCK not on a clock pin), the audio (AUDIO_L / AUDIO_R), the SAM2695 held in reset.
- dx7_soc (VexRiscv + ft2-clone,
+ dx7_soc (VexRiscv + the DX7 engine,
  docs/PLAN.md) with the board glue of karabas-go-modules. After the top of core-maximite (core-doom).
 
  Clocks: one PLL, VCO 750 MHz (50 * 15): clk_sys 75 MHz (the SoC, the MCU link), clk_sdr 75 MHz at 225
@@ -13,14 +13,14 @@
  audio), clk_hdmi / clk_hdmi_n 125 MHz (the serialiser), clk_8 8.33 MHz (FT_CLK_OUT).
 
  Memory: the program (the ROM of the .kg) in the SDRAM, the frame (640 x 480, a byte a pixel) in the SRAM.
- Video: dx7_video (in the middle of 640 x 480, syncs and de always, palette, hardware cursor), the OSD of
+ Video: dx7_video (the whole 640 x 480, syncs and de always, palette, hardware cursor), the OSD of
  link v2 over it, HDMI. Syncs negative.
  Console: port 0 of kg_mcu2 (the USB serial) <-> dx7_soc (the output of the firmware); the keyboard: the USB
  boot report of kg_mcu2 (KBD); the mouse: MS_* (with the wheel).
  The base set of the board: the ADC (PCM1808: the line in and the SAM2695) clocked and read but not mixed (a hum,
- user 2026-12-02); the voice engine -> PCM5102 and HDMI (48 kHz),
- the peaks of the mix to the mcu (AUX), MIDI_TX idle (1: ft2-clone has no MIDI out), FT_CLK_OUT 8.33 MHz.
- FastTracker II has no tape: TAPE_OUT 0, no tape monitor.
+ user 2026-12-02); the DX7 engine -> PCM5102 and HDMI (48 kHz),
+ the peaks of the mix to the mcu (AUX), MIDI_TX = the DIN MIDI out of the firmware (MMIO MIDI_OUT), FT_CLK_OUT 8.33 MHz.
+ A synth has no tape: TAPE_OUT 0, no tape monitor.
 
  Soft switches (the index of the item in the osd of core.json): 0 Reset.
 */
@@ -129,8 +129,8 @@ assign UART_CTS = 1'bz;
 
 assign TAPE_OUT = 1'b0;
 assign FT_RESET = 1'b1;
-assign MIDI_TX = 1'b1;
-// the SAM2695 synth: held in reset, no clock (nothing plays it)
+assign MIDI_TX = midi_tx;
+// the SAM2695 synth: held in reset, no clock (the DX7 core plays itself)
 assign MIDI_RESET_N = 1'b0;
 assign MIDI_CLK = 1'b0;
 
@@ -210,7 +210,8 @@ wire [3:0] osd_py;
 wire [5:0] osd_pw;
 wire [31:0] port_out_data;
 wire [3:0] port_out_wr, port_in_full;
-wire con_in_ready, con_out_wr, midi_in_ready;
+wire con_in_ready, con_out_wr, midi_in_ready, midi_tx, midi_usb_wr;
+wire [7:0] midi_usb_data;
 wire [7:0] con_out_data;
 wire [23:0] matrix_cmd;
 wire matrix_cmd_wr;
@@ -222,7 +223,7 @@ kg_mcu2 #(
 	.ENABLE_OSD(1),
 	.ENABLE_IMG(0),
 	.ENABLE_RTC(0),
-	.ENABLE_PORTS(4'b0101), // port 0: the USB serial = the console, port 2: MIDI IN (ft2-clone's MIDI input)
+	.ENABLE_PORTS(4'b0101), // port 0: the USB serial = the console, port 2: USB MIDI in / out
 	.PORT_IN_AW(8),      // 256 bytes to the host (a LIST goes out at the CPU's pace)
 	.ENABLE_AUX(1),      // MATRIX_CMD: the audio peaks; DEBUG_*: the state of the core
 	.ENABLE_FT(1),
@@ -263,7 +264,7 @@ kg_mcu2 #(
 	.BK_MOUNT(), .BK_FLUSHED(1'b0), .BK_SLOT(3'd0), .BK_SIZE(), .BK_KIND(8'd0), .BK_RESULT(8'd0),
 	.FDD_CHNG_REQ(1'b0), .FDD_CHNG_DS(2'd0), .IMG_ACTIVE(),
 	.PORT_OUT_DATA(port_out_data), .PORT_OUT_WR(port_out_wr), .PORT_OUT_READY({ 1'b1, midi_in_ready, 1'b1, con_in_ready }),
-	.PORT_IN_DATA({ 24'd0, con_out_data }), .PORT_IN_WR({ 3'd0, con_out_wr }),
+	.PORT_IN_DATA({ 8'd0, midi_usb_data, 8'd0, con_out_data }), .PORT_IN_WR({ 1'b0, midi_usb_wr, 1'b0, con_out_wr }),
 	.PORT_CFG(128'd0), .PORT_IN_FULL(port_in_full), .PORT_STAT(), .PORT_STAT_WR(),
 	.RTC_A(8'd0), .RTC_DI(8'd0), .RTC_CS(1'b0), .RTC_WR_N(1'b1), .MATRIX_CMD(matrix_cmd), .MATRIX_CMD_WR(matrix_cmd_wr),
 	.DEBUG_ADDR(dbg_addr), .DEBUG_DATA(dbg_data), .RTC_DO(),
@@ -320,6 +321,7 @@ dx7_soc soc (
 	.con_in_data(port_out_data[7:0]), .con_in_wr(port_out_wr[0]), .con_in_ready(con_in_ready),
 	.midi_in_data(port_out_data[23:16]), .midi_in_wr(port_out_wr[2]), .midi_in_ready(midi_in_ready),
 	.con_out_data(con_out_data), .con_out_wr(con_out_wr), .con_out_full(port_in_full[0]),
+	.midi_tx(midi_tx), .midi_usb_data(midi_usb_data), .midi_usb_wr(midi_usb_wr), .midi_usb_full(port_in_full[2]),
 	.vid_req(vid_req), .vid_adr(vid_adr), .vid_len(vid_len), .vid_we(vid_we), .vid_wa(vid_wa), .vid_wd(vid_wd),
 	.vid_busy(vid_busy), .vbase(vbase), .pal_we(pal_we), .pal_a(pal_a), .pal_d(pal_d),
 	.cur_we(cur_we), .cur_a(cur_a), .cur_d(cur_d), .cur_x(cur_x), .cur_y(cur_y), .cur_on(cur_on), .vpage(vpage), .vpage_row(vpage_row), .frame_t(frame_t),

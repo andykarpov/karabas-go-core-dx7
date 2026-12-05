@@ -53,7 +53,7 @@ int main(void)
     gfx_rect(8, 8, SCR_W - 16, SCR_H - 16, C_FRAME);
     gfx_text(24, 20, "DX7 x8", C_ACCENT, C_PANEL, FONT_B);
     gfx_text(88, 20, "- F1 SoC check", C_TEXT, C_PANEL, FONT_N);
-    gfx_text(24, SCR_H - 32, "T: test tone on / off.  Terminus 6x12: 0123456789 ABCDEF abcdef", C_DIM, C_PANEL, FONT_S);
+    gfx_text(24, SCR_H - 32, "T: test tone on / off.  S: SysEx out.  MIDI in -> DIN out (thru).  Terminus 6x12: 0123456789 abcdef", C_DIM, C_PANEL, FONT_S);
     cursor_arrow();
     kg_mouse_bounds(SCR_W, SCR_H);
 
@@ -72,11 +72,17 @@ int main(void)
         while (kg_key_get(&k))
         {
             if (k.type == KG_KEY_DOWN && (k.ch == 't' || k.ch == 'T')) { ctrl ^= DX7E_TONE; DX7E(DX7E_CTRL_OFS) = ctrl; }
+            if (k.type == KG_KEY_DOWN && (k.ch == 's' || k.ch == 'S'))
+            {   /* a SysEx to both outs: the DX7 voice dump request of channel 1 */
+                static const uint8_t sx[] = { 0xF0, 0x43, 0x20, 0x00, 0xF7 };
+                for (unsigned i = 0; i < sizeof sx; i++) kg_midi_out(sx[i], KG_MIDI_DIN | KG_MIDI_USB);
+            }
             snprintf(keyl, sizeof keyl, "%s usage %02x mods %02x '%c'", k.type == KG_KEY_UP ? "up" : k.type == KG_KEY_REPEAT ? "rep" : "down",
                      k.usage, k.mods, k.ch ? k.ch : ' ');
         }
         for (int b; (b = kg_midi_in()) >= 0; nmidi++)
         {
+            kg_midi_out((uint8_t)b, KG_MIDI_DIN);   /* MIDI thru to the DIN out */
             if (strlen(midi) >= sizeof midi - 3) memmove(midi, midi + 3, strlen(midi + 3) + 1);
             snprintf(midi + strlen(midi), 4, "%02x ", (unsigned)(b & 0xff));
         }

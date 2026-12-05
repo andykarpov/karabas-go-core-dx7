@@ -45,6 +45,13 @@ int kg_midi_in(void)
     return v == 0xffffffffu ? -1 : (int)(v & 0xffu);
 }
 
+void kg_midi_out(uint8_t b, unsigned to)
+{   /* STAT bit 3: the DIN fifo full (a byte = 320 us), bit 4: the mcu port full */
+    if (to & KG_MIDI_DIN) while (MMIO_STAT & 8) ;
+    if (to & KG_MIDI_USB) while (MMIO_STAT & 16) ;
+    MMIO_MIDI_OUT = b | ((to & KG_MIDI_DIN) ? 0x100u : 0) | ((to & KG_MIDI_USB) ? 0x200u : 0);
+}
+
 /* syscalls.c: the progress of long file operations (a UI window later) */
 void kg_busy_open(int id, const char *path, int writing, uint32_t size) { (void)id; (void)path; (void)writing; (void)size; }
 void kg_busy_step(int id, uint32_t pos) { (void)id; (void)pos; }

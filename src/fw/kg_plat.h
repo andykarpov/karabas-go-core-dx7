@@ -23,6 +23,8 @@ int kg_key_get(kg_key_t *k);          /* the next key event (1) or none (0) */
 const kg_mouse_t *kg_mouse(void);     /* the state after the last poll; wheel = the sum since that poll */
 void kg_mouse_bounds(int w, int h);
 int kg_midi_in(void);                 /* the next byte of the USB MIDI input or -1 */
+enum { KG_MIDI_DIN = 1, KG_MIDI_USB = 2 };
+void kg_midi_out(uint8_t b, unsigned to);   /* a byte to the DIN out and / or USB MIDI (waits for room) */
 
 /* the hardware cursor: 32 x 32, 2 bits a pixel (0 transparent, 1 black, 2 white, 3 inverse), hot spot */
 void kg_cursor_image(const uint32_t bits[64]);

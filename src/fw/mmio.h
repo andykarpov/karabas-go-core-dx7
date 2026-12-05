@@ -7,7 +7,7 @@
 #define MMIO_MARK     MMIO_REG(0x04) /* W: mark id: the ISS prints its counters since the last mark */
 #define MMIO_EXIT     MMIO_REG(0x08) /* W: stop with this code */
 #define MMIO_CYCLES   MMIO_REG(0x0c) /* R: clocks (ISS: modelled busy cycles), low 32 bits */
-#define MMIO_STAT     MMIO_REG(0x10) /* R: bit 0 console output full, bit 1 console input waiting, bit 2 MIDI waiting */
+#define MMIO_STAT     MMIO_REG(0x10) /* R: bit 0 console output full, bit 1 console input waiting, bit 2 MIDI waiting, bit 3 DIN out full, bit 4 USB MIDI out full */
 #define MMIO_UART_IN  MMIO_REG(0x14) /* R: next console byte, 0xffffffff none */
 #define MMIO_KBD0     MMIO_REG(0x18) /* R: USB boot report { key3, key2, key1, modifiers } */
 #define MMIO_KBD1     MMIO_REG(0x1c) /* R: { reports seen [7:0], key6, key5, key4 } */
@@ -24,6 +24,7 @@
 #define MMIO_CURSOR   MMIO_REG(0x58) /* W: bit 31 shown, 26..16 y, 10..0 x (signed, the top left) */
 #define MMIO_PAGE_W   MMIO_REG(0x30) /* W: bit 31 the SRAM page of the CPU accesses to the window from byte address bits 21..2 */
 #define MMIO_PAGE_V   MMIO_REG(0x34) /* W: bit 31 the SRAM page the video shows from row bits 8..0 (kg_pat.c) */
+#define MMIO_MIDI_OUT MMIO_REG(0x3c) /* W: bits 7..0 a byte, bit 8 to DIN (MIDI_TX), bit 9 to USB MIDI (PORT 2 to the mcu) */
 #define MMIO_MIDI_IN  MMIO_REG(0x38) /* R: the next byte of the USB MIDI keyboard (kg_mcu2 PORT 2), 0xffffffff none (pops) */
 #define MMIO_SPI_DATA MMIO_REG(0x60) /* W: a byte to send (starts it); R: bit 8 busy, 7..0 the byte received */
 #define MMIO_SPI_CS   MMIO_REG(0x64) /* W/R: chip selects, active low (bit 0 = the SD2 card) */

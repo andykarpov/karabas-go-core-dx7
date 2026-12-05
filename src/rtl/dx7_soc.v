@@ -16,7 +16,8 @@
      04 W  MARK: a measurement mark (the ISS prints its counters; here nothing)
      08 W  EXIT: the code (kept as dbg_exit, bit 8 set)
      0c R  CYCLES: clocks since reset (low 32)
-     10 R  STAT: bit 0 the console output is full, bit 1 console input waiting, bit 2 MIDI waiting
+     10 R  STAT: bit 0 the console output is full, bit 1 console input waiting, bit 2 MIDI waiting, bit 3 the DIN
+           MIDI out fifo is full, bit 4 the USB MIDI out (kg_mcu2 PORT 2 to the mcu) is full
      14 R  UART_IN: the next byte from the console, 0xffffffff = none now (pops it)
      18 R  KBD0: kg_mcu2 KBD[31:0] = { key 3, key 2, key 1, modifiers } (the USB boot report)
      1c R  KBD1: { KBDN (reports seen) [7:0], key 6, key 5, key 4 }
@@ -34,6 +35,8 @@
      58 W  CURSOR: bit 31 shown, 26..16 y, 10..0 x (signed: the top left of the 32 x 32 cursor in the picture)
      30 W  PAGE_W: bit 31 the SRAM page of the CPU accesses to the window words >= bits 21..2 (dx7_sram)
      34 W  PAGE_V: bit 31 the SRAM page the video shows for the rows >= bits 8..0 (dx7_video)
+     3c W  MIDI_OUT: bits 7..0 a byte; bit 8: to the DIN MIDI out (MIDI_TX, 31250 baud, 64-byte fifo), bit 9: to
+           USB MIDI (kg_mcu2 PORT 2 to the mcu: SysEx to the PC); a full one drops it (wait for STAT bits 3 / 4)
      38 R  MIDI_IN: the next byte of the USB MIDI keyboard, 0xffffffff = none now (pops it; kg_mcu2 PORT 2, held
            by its ready while the 64 bytes here are full)
            (Ф2: the pattern editor drawn into the hidden page, then shown: src/fw/kg_pat.c)
@@ -91,6 +94,11 @@ module dx7_soc #(
 	output reg [7:0] con_out_data = 8'd0,
 	output reg con_out_wr = 1'b0,
 	input wire con_out_full,
+	// MIDI out: the DIN serial line (MIDI_TX) and the bytes to kg_mcu2 PORT 2 (USB MIDI to the PC)
+	output reg midi_tx = 1'b1,
+	output reg [7:0] midi_usb_data = 8'd0,
+	output reg midi_usb_wr = 1'b0,
+	input wire midi_usb_full,
 
 	// video: the SRAM read port, the registers, the frame toggle (clk_pix)
 	input wire vid_req,
@@ -292,6 +300,36 @@ wire min_empty = min_w == min_r;
 wire min_full = (min_w + 6'd1) == min_r;
 assign midi_in_ready = ~min_full;
 
+// ------------------------------------------------------------------ MIDI out (DIN): 31250 baud, 8N1
+
+localparam MIDI_BIT = 12'd2400;               // 75 MHz / 31250
+reg [7:0] mout_mem [0:63];
+reg [5:0] mout_w = 6'd0, mout_r = 6'd0;
+wire mout_empty = mout_w == mout_r;
+wire mout_full = (mout_w + 6'd1) == mout_r;
+reg [9:0] mtx_sh = 10'h3FF;                   // { stop, byte, start } shifted out from bit 0
+reg [3:0] mtx_n = 4'd0;                       // bits left
+reg [11:0] mtx_cnt = 12'd0;
+always @(posedge clk) begin
+	if (mtx_n == 4'd0) begin
+		midi_tx <= 1'b1;
+		if (!mout_empty) begin
+			mtx_sh <= { 1'b1, mout_mem[mout_r], 1'b0 };
+			mout_r <= mout_r + 6'd1;
+			mtx_n <= 4'd10;
+			mtx_cnt <= 12'd0;
+		end
+	end else begin
+		midi_tx <= mtx_sh[0];
+		if (mtx_cnt == MIDI_BIT - 12'd1) begin
+			mtx_cnt <= 12'd0;
+			mtx_sh <= { 1'b1, mtx_sh[9:1] };
+			mtx_n <= mtx_n - 4'd1;
+		end else
+			mtx_cnt <= mtx_cnt + 12'd1;
+	end
+end
+
 // ------------------------------------------------------------------ MMIO
 
 reg [31:0] cycles = 32'd0;
@@ -362,6 +400,7 @@ assign v_ack = (own == O_V) & sd_ack;
 always @(posedge clk) begin
 	io_ack <= 1'b0;
 	con_out_wr <= 1'b0;
+	midi_usb_wr <= 1'b0;
 	spi_wr_dat <= 1'b0;
 	spi_wr_cs <= 1'b0;
 	spi_wr_div <= 1'b0;
@@ -419,6 +458,10 @@ always @(posedge clk) begin
 				case (io_off[7:0])
 					8'h00: if (!con_out_full) begin con_out_data <= d_dat_o[7:0]; con_out_wr <= 1'b1; end
 					8'h08: dbg_exit <= { 1'b1, d_dat_o[7:0] };
+					8'h3c: begin
+						if (d_dat_o[8] && !mout_full) begin mout_mem[mout_w] <= d_dat_o[7:0]; mout_w <= mout_w + 6'd1; end
+						if (d_dat_o[9] && !midi_usb_full) begin midi_usb_data <= d_dat_o[7:0]; midi_usb_wr <= 1'b1; end
+					end
 					8'h48: if (d_dat_o != 32'd0) begin io_ack <= 1'b0; idle_on <= 1'b1; idle_left <= d_dat_o; end
 					8'h50: begin io_ack <= 1'b0; fw_on <= 1'b1; end
 					8'h54: vbase <= d_dat_o[20:0];
@@ -437,7 +480,7 @@ always @(posedge clk) begin
 			io_dat <= v_win ? v_q : 32'd0;
 			if (io_regs) case (io_off[7:0])
 				8'h0c: io_dat <= cycles;
-				8'h10: io_dat <= { 29'd0, ~min_empty, ~cin_empty, con_out_full };
+				8'h10: io_dat <= { 27'd0, midi_usb_full, mout_full, ~min_empty, ~cin_empty, con_out_full };
 				8'h38: if (min_empty) io_dat <= 32'hffffffff;
 				       else begin io_dat <= { 24'd0, min_mem[min_r] }; min_r <= min_r + 6'd1; end
 				8'h14: if (cin_empty) io_dat <= 32'hffffffff;

@@ -151,6 +151,17 @@ int main(int argc, char **argv) {
         sdp.step(t->spi_cs_n, t->spi_sck, t->spi_mosi);
         t->spi_miso = sdp.miso;
         if (t->con_out_wr) { putchar(t->con_out_data); fflush(stdout); }
+        if (t->midi_usb_wr) printf("MIDI USB %02x\n", t->midi_usb_data);
+        // the DIN MIDI out: 8N1 at 31250 baud = 2400 clocks a bit, sampled in the middle of each bit
+        {
+            static int st = -1; static uint64_t at; static unsigned v;
+            if (st < 0) { if (!t->midi_tx) { st = 0; at = cyc + 1200; v = 0; } }
+            else if (cyc == at) {
+                if (st == 0) { if (t->midi_tx) st = -1; else { st = 1; at += 2400; } }
+                else if (st <= 8) { v |= (unsigned)t->midi_tx << (st - 1); st++; at += 2400; }
+                else { printf(t->midi_tx ? "MIDI DIN %02x\n" : "MIDI DIN %02x framing error\n", v); st = -1; }
+            }
+        }
         if (t->dbg_io && t->dbg_we && (t->dbg_adr & 0xfff) == 4)
             fprintf(stderr, "MARK %u: %.3f ms (cycle %llu)\n", t->dbg_dat, cyc / 75000.0, (unsigned long long)cyc);
         if (t->dbg_io && io_log > 0 && !(t->dbg_we && (t->dbg_adr & 0xfff) == 0)) {

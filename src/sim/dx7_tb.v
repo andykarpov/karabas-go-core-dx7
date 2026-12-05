@@ -19,6 +19,9 @@ module dx7_tb (
 	output wire midi_in_ready,
 	output wire [7:0] con_out_data,
 	output wire con_out_wr,
+	output wire midi_tx,                     // the DIN MIDI out (31250 baud)
+	output wire [7:0] midi_usb_data,         // MIDI out to the mcu (kg_mcu2 PORT 2: USB MIDI)
+	output wire midi_usb_wr,
 	output wire [8:0] dbg_exit,
 	output wire cpu_run,
 	output wire signed [15:0] pcm_l,       // the engine (dx7_engine), a sample per toggle of pcm_t
@@ -86,6 +89,7 @@ dx7_soc #(.SDRAM_INIT_CLOCKS(15'd100)) soc (
 	.con_in_data(8'd0), .con_in_wr(1'b0), .con_in_ready(),
 	.midi_in_data(midi_in_data), .midi_in_wr(midi_in_wr), .midi_in_ready(midi_in_ready),
 	.con_out_data(con_out_data), .con_out_wr(con_out_wr), .con_out_full(1'b0),
+	.midi_tx(midi_tx), .midi_usb_data(midi_usb_data), .midi_usb_wr(midi_usb_wr), .midi_usb_full(1'b0),
 	.vid_req(vid_req), .vid_adr(vid_adr), .vid_len(vid_len), .vid_we(vid_we), .vid_wa(vid_wa), .vid_wd(vid_wd),
 	.vid_busy(vid_busy), .vbase(vbase), .pal_we(pal_we), .pal_a(pal_a), .pal_d(pal_d),
 	.cur_we(cur_we), .cur_a(cur_a), .cur_d(cur_d), .cur_x(cur_x), .cur_y(cur_y), .cur_on(cur_on), .vpage(vpage), .vpage_row(vpage_row), .frame_t(frame_t),
