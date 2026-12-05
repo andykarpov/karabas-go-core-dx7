@@ -373,16 +373,6 @@ audio_peaks #(.PERIOD_BITS(20)) peaks (.clk(clk_sys), .audio_l(snd_l), .audio_r(
 // the PCM1808 master clock: 25 MHz = 256 fs
 ODDR2 oddr_adc_clk (.Q(ADC_CLK), .C0(clk_pix), .C1(~clk_pix), .CE(1'b1), .D0(1'b1), .D1(1'b0), .R(1'b0), .S(1'b0));
 
-kg_pcm5102 #(.DIV_BITS(2)) dac (  // bck 3.1 MHz
-	.clk(clk_pix),
-	.reset(areset_pix),
-	.left(snd_l),
-	.right(snd_r),
-	.din(DAC_DAT),
-	.bck(DAC_BCK),
-	.lrck(DAC_WS)
-);
-
 // 48 kHz for hdmi_tx on clk_pix: + 6 per clock of 25 MHz, modulo 3125 (exact)
 reg [11:0] aud_acc = 12'd0;
 reg aud_stb = 1'b0;
@@ -398,6 +388,40 @@ always @(posedge clk_pix) begin
 	end else
 		aud_acc <= aud_acc + 12'd6;
 end
+
+// ------------------------------------------------------------------ the PCM5102
+// At 48 kHz as the engine and HDMI: its own clock 75 MHz x 29 / 177 = 12.288 MHz (256 fs; 48000.6 Hz: a sample
+// repeats once in ~1.8 s). From clk_pix it ran at 48.83 kHz (25 MHz / 512): a sample repeated ~828 times a second,
+// sidebands on every note (heard on the board, 2026-12-05). The pair goes over by a toggle: taken at aud_stb, held
+// a whole sample, the DAC clock takes it after the synchronised toggle.
+wire clk_dac_fx, clk_dac;
+DCM_CLKGEN #(.CLKIN_PERIOD(13.333), .CLKFX_MULTIPLY(29), .CLKFX_DIVIDE(177), .CLKFXDV_DIVIDE(2))
+	dcm_dac (.CLKIN(clk_sys), .RST(1'b0), .FREEZEDCM(1'b0), .PROGCLK(1'b0), .PROGDATA(1'b0), .PROGEN(1'b0),
+	.CLKFX(clk_dac_fx), .CLKFX180(), .CLKFXDV(), .LOCKED(), .PROGDONE(), .STATUS());
+BUFG bufg_dac (.I(clk_dac_fx), .O(clk_dac));
+wire areset_dac;
+kg_sync #(.W(1), .STAGES(2), .INIT(1'b1)) sync_areset_dac (.clk(clk_dac), .d(areset_async), .q(areset_dac));
+reg [15:0] dac_hl = 16'd0, dac_hr = 16'd0;
+reg dac_ht = 1'b0;
+always @(posedge clk_pix)
+	if (aud_stb) begin dac_hl <= snd_l; dac_hr <= snd_r; dac_ht <= ~dac_ht; end
+wire dac_ts;
+kg_sync #(.W(1)) sync_dac_t (.clk(clk_dac), .d(dac_ht), .q(dac_ts));
+reg dac_tp = 1'b0;
+reg [15:0] dac_l = 16'd0, dac_r = 16'd0;
+always @(posedge clk_dac) begin
+	dac_tp <= dac_ts;
+	if (dac_ts != dac_tp) begin dac_l <= dac_hl; dac_r <= dac_hr; end
+end
+kg_pcm5102 #(.DIV_BITS(1)) dac (  // 12.288 MHz / 256 = 48 kHz, bck 32 fs
+	.clk(clk_dac),
+	.reset(areset_dac),
+	.left(dac_l),
+	.right(dac_r),
+	.din(DAC_DAT),
+	.bck(DAC_BCK),
+	.lrck(DAC_WS)
+);
 
 // ------------------------------------------------------------------ HDMI
 
