@@ -30,5 +30,5 @@
 #define MMIO_SPI_DIV  MMIO_REG(0x68) /* W/R: the half period of SCK in clocks (75 MHz / (2 * (DIV + 1))) */
 #define MMIO_PAL(i)   MMIO_REG(0x400 + 4 * (i))  /* W: palette entry i, RGB 23..0 */
 #define MMIO_CUR(i)   MMIO_REG(0x800 + 4 * (i))  /* W: cursor word i (64 x 16 pixels of 2 bits) */
-#define FB_ADDR       0x00010000u    /* the frame of ft2-clone (632 x 400 32-bit pixels) in the frame window (not 0: NULL) */
+#define FB_ADDR       0x00010000u    /* the picture (640 x 480 32-bit pixels, the index in bits 31..24) in the frame window (not 0: NULL) */
 #define FTAB_ADDR     0x11f00000u    /* the file table: 64 x { char name[56]; uint32 addr, size } */

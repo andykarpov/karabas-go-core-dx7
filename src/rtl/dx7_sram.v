@@ -4,7 +4,7 @@
  dx7_sram.v
 
  The SRAM of the board (two 2M x 8 chips = one 2M x 16, 10 ns, asynchronous; MD[7:0] / MWR_N[0] / MRD_N[0]
- the low byte) as the frame window of ft2-clone (docs/PLAN.md "Видео"), at the CPU clock (75 MHz). After
+ the low byte) as the frame window of the DX7 core, at the CPU clock (75 MHz). After
  mm_sram.v of core-maximite (the read / write timing of the pins, the video port).
 
  The CPU sees 32-bit pixels (ARGB, the palette index in bits 31..24); the SRAM keeps a byte per pixel:

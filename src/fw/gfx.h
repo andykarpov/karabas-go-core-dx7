@@ -2,8 +2,8 @@
    a pixel, the index in bits 31..24). */
 #pragma once
 #include <stdint.h>
-#define SCR_W 632
-#define SCR_H 400
+#define SCR_W 640
+#define SCR_H 480
 enum { FONT_N = 0, FONT_B = 1, FONT_S = 2 };   /* Terminus 8x16, 8x16 bold, 6x12 */
 void gfx_fill(int x, int y, int w, int h, uint8_t c);
 void gfx_hline(int x, int y, int w, uint8_t c);

@@ -3,19 +3,19 @@
 /*
  dx7_video.v
 
- The picture of ft2-clone: 632 x 400, a byte per pixel (the palette index) packed in the SRAM (dx7_sram.v),
- in the middle of 640 x 480 at 60 Hz (clk_pix 25 MHz, 800 x 525; picture x 4..635, y 40..439; the border
- black). Syncs high active (the OSD overlay wants them so; the top makes them negative for HDMI) and always
+ The picture of the DX7 core: 640 x 480, a byte per pixel (the palette index) packed in the SRAM (dx7_sram.v),
+ the whole 640 x 480 at 60 Hz (clk_pix 25 MHz, 800 x 525). karabas: ft2_video.v of core-ft2 (632 x 400 there). Syncs high active (the OSD overlay wants them so; the top makes them negative for HDMI) and always
  present, de the 640 x 480 window. After mm_video.v of core-maximite.
 
- - Row y of the picture = 316 halfwords from vbase + 316 y (halfword address; halfword k = pixels 2k (low byte)
-   and 2k + 1). Row y is fetched while row y - 1 is shown, into line buffer y & 1 (one RAMB16).
+ - Row y of the picture = 320 halfwords from vbase + 320 y (halfword address; halfword k = pixels 2k (low byte)
+   and 2k + 1). Row y is fetched while screen row y - 1 is shown (row 0: in the last row of the vertical blank),
+   into line buffer y & 1 (one RAMB16).
  - Palette: 256 x 24 RGB (block RAM; the CPU writes it in clk_sys: pal_we / pal_a / pal_d).
  - Cursor (ft2-clone "Hardware mouse"): 32 x 32, 2 bits a pixel (0 transparent, 1 black, 2 white, 3 the
    inverse of the picture), 64 words of 16 pixels (word 2 row + half, pixel 0 in bits 1..0), written by the CPU
    (cur_we / cur_a / cur_d); its top left at (cur_x, cur_y) of the picture (signed: it may start outside),
    shown while cur_on. The position is taken at the start of each frame.
- - frame_t toggles at the end of the picture (row 400): the CPU waits for the frame there.
+ - frame_t toggles at the end of the picture (row 480): the CPU waits for the frame there.
  show = 0 (the CPU not running): black. Output: 3 clocks after the counters, with its syncs.
 */
 module dx7_video (
@@ -51,8 +51,8 @@ module dx7_video (
 
 localparam H_TOTAL = 800, H_VIS = 640, H_SYNC0 = 656, H_SYNC1 = 752;
 localparam V_TOTAL = 525, V_VIS = 480, V_SYNC0 = 490, V_SYNC1 = 492;
-localparam H_PIC0 = 4, H_PIC1 = 636, V_PIC0 = 40, V_PIC1 = 440;
-localparam ROW_HW = 316;
+localparam H_PIC0 = 0, H_PIC1 = 640, V_PIC0 = 0, V_PIC1 = 480;
+localparam ROW_HW = 320;
 
 assign vid_len = ROW_HW;
 
@@ -61,15 +61,16 @@ assign vid_len = ROW_HW;
 reg [9:0] h = 10'd0, v = 10'd0;
 reg req_t = 1'b0;                              // toggled for each row to fetch
 reg [8:0] req_row = 9'd0;
-wire [9:0] v_rel = v - (V_PIC0 - 1);
+wire [9:0] v_next = (v == V_TOTAL - 1) ? 10'd0 : v + 10'd1;   // the screen row after this one
+wire [9:0] v_rel = v_next - V_PIC0;
 always @(posedge clk_pix) begin
 	if (h == H_TOTAL - 1) begin
 		h <= 10'd0;
 		v <= (v == V_TOTAL - 1) ? 10'd0 : v + 10'd1;
 	end else
 		h <= h + 10'd1;
-	// the fetch of row y at the start of screen row V_PIC0 - 1 + y
-	if (h == 10'd0 && v >= V_PIC0 - 1 && v < V_PIC1 - 1) begin
+	// the fetch of row y at the start of the screen row before V_PIC0 + y (row 0: the last row of the frame)
+	if (h == 10'd0 && v_next >= V_PIC0 && v_next < V_PIC1) begin
 		req_row <= v_rel[8:0];
 		req_t <= ~req_t;
 	end
@@ -89,7 +90,7 @@ always @(posedge clk_sys) begin
 	if (req_s != req_p) begin
 		// req_row is stable: it changed with the toggle two clk_sys syncs ago
 		buf_w <= req_row[0];
-		vid_adr <= vbase + { 12'd0, req_row } * 21'd316 + ((vpage && req_row >= vpage_row) ? 21'h80000 : 21'd0);
+		vid_adr <= vbase + { 12'd0, req_row } * ROW_HW + ((vpage && req_row >= vpage_row) ? 21'h80000 : 21'd0);
 		vid_req <= 1'b1;
 	end
 end

@@ -111,7 +111,7 @@ module dx7_soc #(
 	output reg signed [10:0] cur_y = 11'sd0,
 	output reg cur_on = 1'b0,
 	output reg vpage = 1'b0,
-	output reg [8:0] vpage_row = 9'd400,
+	output reg [8:0] vpage_row = 9'd480,
 	input wire frame_t,
 	// the sound: the 48 kHz toggle of the HDMI audio (clk_pix) in, the samples of the voice engine out
 	input wire aud_t,

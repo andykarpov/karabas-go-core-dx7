@@ -6,9 +6,9 @@
 //     precharge), CAS latency 2, DQM on writes; checks: a READ / WRITE to a bank without its row open,
 //     tRCD < 2, tRP < 2, refresh interval > 7.8 us.
 //   SRAM: asynchronous: MD_I after edge k = the halfword at the MA of edge k-1, a write while /WE is low.
-// Video: clk_pix = clk_sys / 3 (25 / 75 MHz); the 632 x 400 picture (x 4, y 40 of the 640 x 480 de window) of
+// Video: clk_pix = clk_sys / 3 (25 / 75 MHz); the 640 x 480 picture (the whole de window) of
 // the last whole frame -> --shot (PPM); the syncs are checked (800 x 525 per frame). --sram f: the frame window
-// bytes (632 x 400 from --fb, default pixel 0x4000) at the end, as indices.
+// bytes (640 x 480 from --fb, default pixel 0x4000) at the end, as indices.
 // Input: --mouse "dx,dy,b@frame ..." mouse reports at the given frames; --key "code@frame ..." a key pressed
 // at the frame (the report with it, released 3 frames later). --board: no bench mark "KGFT" after the file
 // table: the firmware takes the input of the board (kg_board.c), not a scenario.
@@ -248,11 +248,11 @@ int main(int argc, char **argv) {
     fprintf(stderr, "\n");
     if (shot && !last_pic.empty()) {
         FILE *pp = fopen(shot, "wb");
-        fprintf(pp, "P6 632 400 255\n");
-        for (int y = 0; y < 400; y++) fwrite(&last_pic[((y + 40) * 640 + 4) * 3], 1, 632 * 3, pp);
+        fprintf(pp, "P6 640 480 255\n");
+        fwrite(&last_pic[0], 1, 640 * 480 * 3, pp);
         fclose(pp);
     }
-    if (sram_path) { FILE *q = fopen(sram_path, "wb"); fwrite(&sram[fb_pix], 1, 632 * 400, q); fclose(q); }
+    if (sram_path) { FILE *q = fopen(sram_path, "wb"); fwrite(&sram[fb_pix], 1, 640 * 480, q); fclose(q); }
     if (sdc.present) { printf("\n"); fflush(stdout); sdc.report(stdout); if (sd_out) sdc.save(sd_out); }
     printf("\nEND cycles %llu (%.1f ms) frames %d sdram errors %d sync errors %d\n", (unsigned long long)cyc, cyc / 75000.0, frames, errors, sync_err);
     t->final();

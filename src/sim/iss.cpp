@@ -17,7 +17,7 @@
 //            [--wav out.wav] [--vtrace trace.bin] [--vmem sdram.bin [--vmem-mark N]]
 // MMIO (src/fw/kg_rv32.c): 0x00 W console byte; 0x04 W mark id (prints the counters since the last mark);
 //   0x08 W exit; 0x0c R busy cycles; 0x40 / 0x44 R microseconds lo / hi (time incl. idle; reading lo latches hi);
-//   0x48 W idle microseconds; 0x4c W shot: address of a name, the frame buffer at --fb as 632 x 400 palette indices (bits 31..24) -> name.ppm;
+//   0x48 W idle microseconds; 0x4c W shot: address of a name, the frame buffer at --fb as 640 x 480 palette indices (bits 31..24) -> name.ppm;
 //   0x50 W frame wait (frame statistics; idle to the next frame of the board video, 16.8 ms: 800 x 525 at 25 MHz);
 //   0x1000..0x2fff the DX7 engine (src/fw/dx7_engine.h): the model dx7_emodel.c runs by its sample clock (48 kHz
 //   of the time incl. idle); its interrupt = the external interrupt (CSR 0xBC0 mask, mie.MEIE, mstatus.MIE; the
@@ -51,7 +51,7 @@ static uint32_t pal[256];
 static const char *sd_out = nullptr;
 // SRAM pages (dx7_sram / dx7_video, src/fw/kg_pat.c): window accesses at and above pg_thr go to page pg_w
 static std::vector<uint8_t> sram2(SRAM_SIZE + 8);
-static uint32_t pg_w = 0, pg_thr = 0xffffffffu, pg_v = 0, pg_row = 400;
+static uint32_t pg_w = 0, pg_thr = 0xffffffffu, pg_v = 0, pg_row = 480;
 static inline uint8_t *page(uint32_t a, int reg, uint8_t *p) { return (reg == 0 && pg_w && a >= pg_thr) ? &sram2[a] : p; }
 static inline uint8_t *host(uint32_t a, int &reg) {
     if (a < SRAM_SIZE) { reg = 0; return &sram[a]; }
@@ -282,8 +282,8 @@ int main(int argc, char **argv) {
                 std::string p = std::string(shotdir) + "/" + name + ".ppm";
                 FILE *pp = fopen(p.c_str(), "wb");
                 if (pp) {
-                    fprintf(pp, "P6\n632 400\n255\n");
-                    for (int i = 0; i < 632 * 400; i++) { uint32_t c; uint32_t fa = fb + i * 4; uint8_t *q = host(fa, reg); if (pg_v && i / 632 >= (int)pg_row) q = &sram2[fa]; memcpy(&c, q, 4); c = pal[c >> 24]; fputc((c >> 16) & 255, pp); fputc((c >> 8) & 255, pp); fputc(c & 255, pp); }
+                    fprintf(pp, "P6\n640 480\n255\n");
+                    for (int i = 0; i < 640 * 480; i++) { uint32_t c; uint32_t fa = fb + i * 4; uint8_t *q = host(fa, reg); if (pg_v && i / 640 >= (int)pg_row) q = &sram2[fa]; memcpy(&c, q, 4); c = pal[c >> 24]; fputc((c >> 16) & 255, pp); fputc((c >> 8) & 255, pp); fputc(c & 255, pp); }
                     fclose(pp);
                     printf("shot %s\n", p.c_str());
                 }

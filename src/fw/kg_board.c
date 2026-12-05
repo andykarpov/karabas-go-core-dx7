@@ -19,8 +19,8 @@ static int rep_us;                       /* the usage that repeats (0: none) */
 static uint64_t rep_at;
 static kg_key_t q[KQ];
 static unsigned qh, qt;
-static int bw = 632, bh = 400;
-static kg_mouse_t ms = { 316, 200, 0, 0 };
+static int bw = 640, bh = 480;
+static kg_mouse_t ms = { 320, 240, 0, 0 };
 
 void kg_mouse_bounds(int w, int h) { bw = w; bh = h; if (ms.x >= w) ms.x = w - 1; if (ms.y >= h) ms.y = h - 1; }
 const kg_mouse_t *kg_mouse(void) { return &ms; }

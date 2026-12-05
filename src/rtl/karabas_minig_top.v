@@ -9,7 +9,7 @@
  degrees (SDR_CLK through an ODDR2, as core-archie), clk_pix 25 MHz (640 x 480 at 60 Hz, the OSD, HDMI, the
  audio), clk_hdmi / clk_hdmi_n 125 MHz (the serialiser), clk_8 8.33 MHz (FT_CLK_OUT).
 
- Memory: the program (the ROM of the .kg) in the SDRAM, the frame (632 x 400, a byte a pixel) in the SRAM.
+ Memory: the program (the ROM of the .kg) in the SDRAM, the frame (640 x 480, a byte a pixel) in the SRAM.
  Video: dx7_video (in the middle of 640 x 480, syncs and de always, palette, hardware cursor), the OSD of
  link v2 over it, HDMI. Syncs negative.
  Console: port 0 of kg_mcu2 (the USB serial) <-> dx7_soc (the output of the firmware); the keyboard: the USB
