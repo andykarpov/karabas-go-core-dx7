@@ -86,7 +86,7 @@ int main(int argc, char **argv) {
 	eng.mix_shift = mshift;
 	t->reset = 1; tick(); tick(); t->reset = 0;
 	int16_t dbg[128];
-	long bad = 0, badv = 0, badp = 0, voices = 0, nplay = 0;
+	long bad = 0, badv = 0, badp = 0, badk = 0, voices = 0, nplay = 0, npk = 0;
 	int active = 0;
 	uint64_t next_stb = clk + 100;
 	for (long n = 0; n <= nsmp; n++) {
@@ -134,12 +134,21 @@ int main(int argc, char **argv) {
 			if (pr != eng.play[w]) { if (badp < 5) fprintf(stderr, "pass %ld: play[%d] rtl %08x model %08x\n", n, w, pr, eng.play[w]); badp++; }
 		}
 		for (int w = 0; w < 4; w++) nplay += __builtin_popcount(eng.play[w]);
+		/* Ф4 the TG levels (the last run of the pass takes 4 clocks more), then cleared in both, as the firmware does */
+		for (int k = 0; k < 4; k++) tick();
+		for (int g = 0; g < 8; g++) {
+			const uint16_t pr = (uint16_t)(t->peak[g >> 1] >> ((g & 1) * 16));
+			npk += eng.peak[g] != 0;
+			if (pr != eng.peak[g]) { if (badk < 5) fprintf(stderr, "pass %ld: peak TG%d rtl %u model %u\n", n, g, pr, eng.peak[g]); badk++; }
+		}
+		t->peak_clr = 1; tick(); t->peak_clr = 0;
+		dx7_eng_peak_clear(&eng);
 	}
 	long nz = 0;
 	for (int v = 0; v < 128; v++) nz += eng.vout[v] != 0;
 	printf("tb_fm: %ld passes, %ld voice samples, %ld voice / %ld mix / %ld play mismatches; queue lost rtl %d model %u, late %d; "
-	       "%ld voices sounding at the end, playing %.1f a pass\n",
-	       nsmp + 1, voices, badv, bad, badp, t->q_lost, eng.q_lost, t->late, nz, (double)nplay / (nsmp + 1));
+	       "%ld voices sounding at the end, playing %.1f a pass; %ld peak mismatches (%ld TG levels not 0)\n",
+	       nsmp + 1, voices, badv, bad, badp, t->q_lost, eng.q_lost, t->late, nz, (double)nplay / (nsmp + 1), badk, npk);
 	delete t;
-	return (bad || badv || badp || t->q_lost || eng.q_lost) ? 1 : 0;
+	return (bad || badv || badp || badk || t->q_lost || eng.q_lost) ? 1 : 0;
 }

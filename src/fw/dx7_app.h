@@ -34,7 +34,7 @@ void app_frame(void);            /* the end of a frame: publish what changed */
 
 void app_voice(int t, int b, int v);                 /* TG t plays voice v of bank b */
 void app_patch(int t, const uint8_t p[156]);         /* TG t's voice is p (from its next note) */
-int app_voices_on(int t);                            /* its engine voices sounding (the play map), 0..16 */
+void app_levels(uint16_t pk[NTG]);                  /* each TG's level peak (0..32767, 0xFFFF over) since the last call */
 
 void app_reverb(void);                               /* cur_perf.rv_* -> the engine */
 int perf_load(int i);

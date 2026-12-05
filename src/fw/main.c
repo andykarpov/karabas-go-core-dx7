@@ -244,14 +244,13 @@ static int set_take(int t)
 	return 1;
 }
 
-int app_voices_on(int t)
+void app_levels(uint16_t pk[NTG])
 {
-	uint32_t m[4];
-	dx7q_play_map(m);
-	const int v0 = tgs[t].v0;
-	int n = 0;
-	for (int v = v0; v < v0 + tgs[t].nv; v++) n += (m[v >> 5] >> (v & 31)) & 1;
-	return n;
+	for (int w = 0; w < NTG / 2; w++) {
+		const uint32_t x = DX7E(DX7E_PEAK_OFS + 4u * (uint32_t)w);
+		pk[2 * w] = (uint16_t)x; pk[2 * w + 1] = (uint16_t)(x >> 16);
+	}
+	DX7E(DX7E_PEAK_OFS) = 0;
 }
 
 /* ------------------------------------------------------------------ MIDI in */
@@ -757,7 +756,13 @@ int main(void)
 			if (frame == 99) { for (int i = 0; i < np; i++) if (!strcmp(perf[i].name, "Split Piano")) perf_load(i); cur_tg = 1; ui_goto(SCR_PERF); }
 			/* a routing change with a key down: the TG's notes go off (set_take) */
 			if (frame == 212) { post_ev(EV_ANY, 0x91, 36, 100); }   /* TG1: channel 2 (the bench's wheel), C1 */
-			if (frame == 214) printf("routing: TG1 keys down %d\n", dx7_tg_active(&tgs[0]));
+			if (frame == 214) {
+				uint16_t pk[NTG];
+				app_levels(pk);
+				printf("routing: TG1 keys down %d; levels", dx7_tg_active(&tgs[0]));
+				for (int t = 0; t < NTG; t++) printf(" %u", pk[t]);
+				printf("\n");
+			}
 			if (frame == 215) { app_tg[0].shift = 0; app_tg_changed(0); }
 			if (frame == 218) printf("routing: TG1 shift %d, keys down %d after the change\n", tgs[0].shift, dx7_tg_active(&tgs[0]));
 			if (frame == UI_BENCH_END) {

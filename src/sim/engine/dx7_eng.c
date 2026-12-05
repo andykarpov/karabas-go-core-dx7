@@ -70,10 +70,20 @@ static void apply(dx7_eng_t *e, uint32_t a, uint32_t d)
 	}
 }
 
+static void peak_take(dx7_eng_t *e, int t, int32_t l, int32_t r)
+{
+	uint32_t a = (uint32_t)(l < 0 ? -l : l), b = (uint32_t)(r < 0 ? -r : r);
+	a = (a > b ? a : b) >> e->mix_shift;
+	if (a > 32767) a = 0xFFFF;
+	if (a > e->peak[t]) e->peak[t] = (uint16_t)a;
+}
+
 int16_t dx7_eng_sample(dx7_eng_t *e)
 {
 	int32_t al = 0, ar = 0, as = 0;
 	uint32_t play[4] = { 0, 0, 0, 0 };
+	int32_t rl = 0, rr = 0;   /* the running sum of a TG's voices (they come one after another) */
+	int rt = -1;
 	for (int v = 0; v < DX7_NV; v++) {
 		uint32_t freq[6];
 		uint16_t gain[6];
@@ -93,10 +103,14 @@ int16_t dx7_eng_sample(dx7_eng_t *e)
 		int32_t y = dx7_ops_sample(&e->vs[v], e->algo[v], e->fb_shift[v], freq, gain) >> 4;
 		int16_t s16 = y < -(1 << 24) ? -32768 : y >= (1 << 24) ? 32767 : (int16_t)(y >> 9);
 		e->vout[v] = s16;
-		al += (int32_t)((int64_t)s16 * e->gl[t] >> 15);
-		ar += (int32_t)((int64_t)s16 * e->gr[t] >> 15);
+		const int32_t vl = (int32_t)((int64_t)s16 * e->gl[t] >> 15), vr = (int32_t)((int64_t)s16 * e->gr[t] >> 15);
+		al += vl;
+		ar += vr;
+		if (t != rt) { if (rt >= 0) peak_take(e, rt, rl, rr); rt = t; rl = rr = 0; }
+		rl += vl; rr += vr;
 		as += (int32_t)((int64_t)s16 * e->gs[t] >> 15);
 	}
+	if (rt >= 0) peak_take(e, rt, rl, rr);
 	al >>= e->mix_shift; ar >>= e->mix_shift; as >>= e->mix_shift;
 	e->out_l = al > 32767 ? 32767 : al < -32768 ? -32768 : (int16_t)al;
 	e->out_r = ar > 32767 ? 32767 : ar < -32768 ? -32768 : (int16_t)ar;

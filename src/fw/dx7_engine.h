@@ -20,6 +20,9 @@
 #define DX7E_RVW_OFS   0x103Cu   /* W: the wet gain (Q15, 16 bits); the wet is added to the mix 64 samples after */
 #define DX7E_PLAY_OFS  0x1040u   /* R 0x1040..0x104C: voices 32 w .. 32 w + 31 playing (Dexed's Dx7Note::isPlaying: a
                                     carrier (OUT_BUS_ADD) whose envelope is not done or has L4 > 0), the last pass */
+#define DX7E_PEAK_OFS  0x1050u   /* R 0x1050..0x105C: TG 2 w in bits 15..0, 2 w + 1 in 31..16: the peak of its level
+                                    (max |left|, |right| of its voices' sum after the gains, >> the mix shift; 0xFFFF
+                                    over); W 0x1050: the peaks from now (Ф4 the meters) */
 #define DX7E_WIN       0x2000u
 
 /* Ф2 FM engine (src/sim/engine/dx7_eng.c is its model, src/rtl/dx7_fm.v the RTL; docs/PLAN.md «Устройство RTL-

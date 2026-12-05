@@ -2,6 +2,7 @@
    channel, note range, shift, detune, pan, reverb send, volume, its voices sounding); below the selected TG's pitch
    bend and controllers (and, grey, what the core does not do yet), the reverb, the performance's name, Load / Save /
    Save as. Part of karabas-go-core-dx7 (GPL-3). */
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "ui.h"
@@ -89,6 +90,9 @@ static void save_as_done(const char *name) { perf_save_as(name); pname_p = -2; }
 void perf_run(void)
 {
 	select_now();
+	static float lvl[NTG];
+	uint16_t pk[NTG];
+	app_levels(pk);
 	for (int t = 0; t < NTG; t++) {
 		const int x = t * SW;
 		app_tg_t *a = &app_tg[t];
@@ -124,8 +128,12 @@ void perf_run(void)
 		ch |= ui_slider(ID(t, 10), x + 6, 183, 46, 10, &a->pan, 0, 127, ui_fmt_pan, 1, dis);
 		ch |= ui_slider(ID(t, 11), x + 6, 211, 46, 10, &a->send, 0, 99, 0, 0, dis);
 		ch |= ui_fader(ID(t, 12), x + 20, 228, 14, 96, &a->vol, 0, 127, dis);
-		const int n = app_voices_on(t);
-		ui_meter_v(ID(t, 13), x + 40, 228, 16, n, 5, 1, 6);
+		/* the meter: the TG's level (3 dB a segment, -48..0 dBFS), falling 18 dB/s; the number: its keys down */
+		const float db = pk[t] ? 20.0f * log10f(pk[t] / 32767.0f) : -99.0f;
+		const float sg = db >= 0.0f ? 16.0f : 16.0f + db / 3.0f;
+		if (sg > lvl[t]) lvl[t] = sg; else if ((lvl[t] -= 0.1f) < 0.0f) lvl[t] = 0.0f;
+		ui_meter_v(ID(t, 13), x + 40, 228, 16, (int)(lvl[t] + 0.5f), 5, 1, 6);
+		const int n = dx7_tg_active(&tgs[t]);
 		ui_text(ID(t, 14), x + 50, 228, 24, ui_fmt_d(n), on ? C_DIM : C_OFF, FONT_S);
 		ui_text(ID(t, 15), x + 50, 312, 24, ui_fmt_d(a->vol), on ? C_TEXT : C_OFF, FONT_S);
 		if (ch) app_tg_changed(t);
