@@ -324,6 +324,19 @@
      (SDRAM с случайными ожиданиями и мусором, мутации ловятся; запас ~4× по времени), tb_rtl (SoC с настоящим
      контроллером: 24 тыс. сэмплов, 0 расхождений, 0 опозданий), ISS. Mini G: 3153 / 3758 slices (83 %, +25),
      38 RAMB16, 19 DSP, тайминг сошёлся. Прошивка: реверб вкл., посыл TG 20, клавиши R / ; '.
+   - **Перформансы MiniDexed — сделаны** (`fw/dx7_perf.c`): `SD:/performance.ini` (= №1 «Default», грузится при
+     старте, как в MiniDexed) и `SD:/performance/NNNNNN_Имя.ini`; ключи `Имя<TG>=` для TG 1..8 (файл 16-TG MiniDexed:
+     9..16 пропускаются), значения по умолчанию MiniDexed; банки `SD:/sysex/voice/NNNNNN_имя.syx` (+ один уровень
+     папок; BankNumber = NNNNNN − 1), без них — по-старому `/dx7`. Применяются: голос (VoiceData, иначе банк / номер),
+     канал (0 выкл, >16 omni), громкость, панорама, Detune (= master tune Dexed: в PBASE TG), диапазон нот, сдвиг,
+     посыл, PitchBendRange / Step (формула Synth_Dexed, float как у него), диапазоны / цели колеса, педали, дыхания,
+     aftertouch (полный 0..99, как MiniDexed в обход constrain 0..12 Synth_Dexed); реверб: ReverbEnable, Size ->
+     room, HighDamp -> damp, Level -> wet (99 = 0.5). Хранятся без действия (сохраняются как были): Cutoff /
+     Resonance, портаменто, MonoMode, компрессор, LowDamp / LowPass / Diffusion. Сохранение — всегда новым файлом
+     (`NNNNNN_DX7x8.ini`, номер = последний + 1), с VoiceData, как MiniDexed. Экран проверки: P / O — следующий /
+     предыдущий, W — сохранить. Проверено: хост (разбор performance.ini MiniDexed -> запись -> разбор: то же),
+     ISS с образом SD (загрузка при старте, сохранение, загрузка обратно). Банки перформансов MiniDexed (папки
+     `NNN_Имя` в performance/) — позже.
    - Дальше: SysEx (отправка голоса / банка в Dexed), перформансы MiniDexed (`performance.ini`, решение 2026-12-05:
      формат MiniDexed; MicroDexed-touch изучен — 4 экземпляра, папка из ~25 JSON на сцену, не подходит), параметры
      реверба MiniDexed (plate: Size / HighDamp / LowDamp / LowPass / Diffusion / Level) -> наши fb / damp1 / wet.

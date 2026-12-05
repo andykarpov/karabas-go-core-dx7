@@ -211,12 +211,24 @@ void dx7_tg_tick(dx7_tg_t *t)
 	if (n) dx7q_commit();
 }
 
-/* Dexed's pitch bend: (pb << 11) * range / 12, a logfreq offset */
-static void bend(dx7_tg_t *t)
+/* Dexed's (Synth_Dexed of MiniDexed) pitch_base: the bend (by its range or its step) + the master tune */
+void dx7_tg_pbase(dx7_tg_t *t)
 {
-	int32_t pb = (int32_t)(((int64_t)t->bend << 11) * t->bend_range / 12);
-	dx7q_cmd(DX7C_TG(t->tg, DX7C_PBASE), (uint32_t)pb);
+	int32_t pb = t->bend;
+	if (pb != 0) {
+		if (t->bend_step == 0) pb = (int32_t)((float)(pb * 2048) * (float)t->bend_range / 12.0);
+		else { const int stp = 12 / t->bend_step; pb = pb * stp / 8191; pb = (pb * (8191 / stp)) * 2048; }
+	}
+	dx7q_cmd(DX7C_TG(t->tg, DX7C_PBASE), (uint32_t)(pb + t->master_tune));
 	dx7q_commit();
+}
+static void bend(dx7_tg_t *t) { dx7_tg_pbase(t); }
+
+/* Synth_Dexed's setMasterTune: (int(tune / 100.0 * 0x4000) << 11) * (1.0 / 12.0) */
+void dx7_tg_tune(dx7_tg_t *t)
+{
+	const int c = t->tune < -99 ? -99 : t->tune > 99 ? 99 : t->tune;
+	t->master_tune = (int32_t)((double)((int)(c / 100.0 * 0x4000) * 2048) * (1.0 / 12.0));
 }
 
 void dx7_tg_midi(dx7_tg_t *t, const uint8_t *m, int len)

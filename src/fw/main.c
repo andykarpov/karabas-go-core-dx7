@@ -8,6 +8,7 @@
    In the bench (ISS / Verilator, kg_bench) it plays a note of the first bank (or INIT VOICE), saves a shot and
    stops: the ISS --wav has the sound. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <dirent.h>
@@ -16,6 +17,8 @@
 #include "mmio.h"
 #include "dx7_engine.h"
 #include "dx7_tg.h"
+#include "dx7_perf.h"
+#include <sys/stat.h>
 
 enum { C_BG, C_PANEL, C_TEXT, C_DIM, C_ACCENT, C_FRAME, C_OK };
 static const uint32_t pal[] = { 0x101418, 0x1e252c, 0xd8dee4, 0x7c8894, 0xf0a030, 0x3a4652, 0x60c060 };
@@ -67,10 +70,13 @@ static void row(int y, const char *label, const char *val)
 	gfx_text(160, y, val, C_TEXT, C_PANEL, FONT_N);
 }
 
-/* ------------------------------------------------------------------ banks */
-#define MAXB 64
+/* ------------------------------------------------------------------ banks
+   MiniDexed's: SD:/sysex/voice/NNNNNN_name.syx (and one level of folders in it), numbered by NNNNNN (a
+   performance's BankNumber = NNNNNN - 1); else the .syx of /dx7 (or the root), in the order of the directory */
+#define MAXB 128
 static char bdir[16];
-static char bname[MAXB][40];
+static char bname[MAXB][64];   /* the path in bdir */
+static int bnum[MAXB];         /* MiniDexed's number, -1: /dx7 */
 #define NTG 8
 static int nb;
 static struct { int b, v; } sel[NTG];      /* per TG: b -1 INIT VOICE, nb the MIDI bank in RAM; v 0..31 */
@@ -90,16 +96,59 @@ static int is_syx(const char *n)
 	return l > 4 && !strcasecmp(n + l - 4, ".syx");
 }
 
+static int numbered(const char *n) { return n[0] >= '0' && n[0] <= '9' ? atoi(n) : -1; }
+
+static void scan_md_dir(const char *sub)
+{
+	char path[80];
+	snprintf(path, sizeof path, "/sysex/voice%s%s", sub[0] ? "/" : "", sub);
+	DIR *dp = opendir(path);
+	if (!dp) return;
+	struct dirent *e;
+	while ((e = readdir(dp)) && nb < MAXB) {
+		const int n = numbered(e->d_name);
+		if (n < 1 || !is_syx(e->d_name) || strlen(sub) + strlen(e->d_name) + 2 > sizeof bname[0]) continue;
+		int dup = 0;
+		for (int i = 0; i < nb; i++) dup |= bnum[i] == n;   /* MiniDexed: the first one found */
+		if (dup) continue;
+		snprintf(bname[nb], sizeof bname[0], "%s%s%s", sub, sub[0] ? "/" : "", e->d_name);
+		bnum[nb++] = n;
+	}
+	closedir(dp);
+}
+
 static void scan_banks(void)
 {
 	static const char *dirs[] = { "/dx7", "/DX7", ".", 0 };
 	nb = 0;
+	/* MiniDexed's banks: the folder, then its folders (one listing at a time: their names first) */
+	static char subs[16][40];
+	int ns = 0;
+	DIR *dp = opendir("/sysex/voice");
+	if (dp) {
+		struct dirent *e;
+		while ((e = readdir(dp)) && ns < 16)
+			if (e->d_type == DT_DIR && e->d_name[0] != '.' && strlen(e->d_name) < sizeof subs[0]) strcpy(subs[ns++], e->d_name);
+		closedir(dp);
+		scan_md_dir("");
+		for (int i = 0; i < ns; i++) scan_md_dir(subs[i]);
+	}
+	if (nb) {
+		strcpy(bdir, "/sysex/voice");
+		for (int i = 1; i < nb; i++)   /* by number */
+			for (int j = i; j > 0 && bnum[j] < bnum[j - 1]; j--) {
+				char t[sizeof bname[0]]; int tn = bnum[j];
+				memcpy(t, bname[j], sizeof t); memcpy(bname[j], bname[j - 1], sizeof t); memcpy(bname[j - 1], t, sizeof t);
+				bnum[j] = bnum[j - 1]; bnum[j - 1] = tn;
+			}
+		return;
+	}
 	for (int d = 0; dirs[d] && nb == 0; d++) {
 		DIR *dp = opendir(dirs[d]);
 		if (!dp) continue;
 		struct dirent *e;
 		while ((e = readdir(dp)) && nb < MAXB)
-			if (is_syx(e->d_name) && strlen(e->d_name) < sizeof bname[0]) strcpy(bname[nb++], e->d_name);
+			if (is_syx(e->d_name) && strlen(e->d_name) < sizeof bname[0]) { bnum[nb] = -1; strcpy(bname[nb++], e->d_name); }
 		closedir(dp);
 		snprintf(bdir, sizeof bdir, "%s", dirs[d]);
 	}
@@ -110,7 +159,7 @@ static int load_bank(int b)
 	bank_len = 0;
 	loaded_b = -2;
 	if (b == nb) { if (!midi_bank_ok) return -1; memcpy(bank, midi_bank, 4104); bank_len = 4104; loaded_b = b; return 0; }
-	char path[80];
+	char path[96];
 	snprintf(path, sizeof path, "%s/%s", bdir, bname[b]);
 	FILE *f = fopen(path, "rb");
 	if (!f) { snprintf(status, sizeof status, "cannot open %s", path); return -1; }
@@ -150,12 +199,16 @@ static void post_ev(uint8_t tg, uint8_t a, uint8_t b, uint8_t c)
 }
 
 /* the voice of TG t from its bank (loaded into bank[] if another one is there) */
-static void select_voice_tg(int t)
+static void voice_of(int t, uint8_t p[156])
 {
-	uint8_t p[156];
 	const int b = sel[t].b;
 	if (b >= 0 && loaded_b != b && load_bank(b) < 0) sel[t].b = -1;
 	if (sel[t].b < 0 || !bank_len || dx7_bank_unpack(bank, bank_len, sel[t].v, p) < 0) memcpy(p, dx7_init_voice, 156);
+}
+static void select_voice_tg(int t)
+{
+	uint8_t p[156];
+	voice_of(t, p);
 	post_patch(t, p);
 }
 static void select_voice(void) { select_voice_tg(cur_tg); }
@@ -225,7 +278,8 @@ static int midi_byte(uint8_t b)   /* 1: a channel message in msg[0..msg_n) for t
 }
 
 static ev_t disp;                  /* the message being given to the TGs, from TG disp_t on */
-static int disp_t = NTG, disp_n;
+static volatile int disp_t = NTG;
+static int disp_n;
 
 static void tick_tg(void)
 {
@@ -258,6 +312,146 @@ out:
 	dbg_mod = (DX7E(DX7E_SMP_OFS) - s1) | (s1 - s0) << 16;
 }
 
+/* ------------------------------------------------------------------ performances (MiniDexed's files, dx7_perf.h)
+   1 = SD:/performance.ini ("Default"), the others SD:/performance/NNNNNN_Name.ini (the performance banks of
+   MiniDexed, its folders in performance/, not yet) */
+#define MAXP 128
+static struct { int num; char name[40]; } perf[MAXP];
+static int np, cur_p = -1;
+static dx7_perf_t cur_perf;          /* the last loaded (what the core does not use is saved back as it was) */
+static int rvb = 1;
+static char ptext[16384];
+
+static void perf_path(int i, char *path, int n)
+{
+	if (perf[i].num == 1 && !strcmp(perf[i].name, "Default")) snprintf(path, (size_t)n, "/performance.ini");
+	else snprintf(path, (size_t)n, "/performance/%06d_%s.ini", perf[i].num, perf[i].name);
+}
+
+static void scan_perfs(void)
+{
+	np = 0;
+	FILE *f = fopen("/performance.ini", "rb");
+	if (f) { fclose(f); perf[np].num = 1; strcpy(perf[np++].name, "Default"); }
+	DIR *dp = opendir("/performance");
+	if (dp) {
+		struct dirent *e;
+		while ((e = readdir(dp)) && np < MAXP) {
+			const char *n = e->d_name;
+			const size_t l = strlen(n);
+			const int num = numbered(n);
+			if (num < 2 || l < 12 || l - 11 >= sizeof perf[0].name || n[6] != '_' || strcasecmp(n + l - 4, ".ini")) continue;
+			perf[np].num = num;
+			memcpy(perf[np].name, n + 7, l - 11); perf[np].name[l - 11] = 0;
+			np++;
+		}
+		closedir(dp);
+	}
+	for (int i = 1; i < np; i++)
+		for (int j = i; j > 0 && perf[j].num < perf[j - 1].num; j--) { __typeof__(perf[0]) t = perf[j]; perf[j] = perf[j - 1]; perf[j - 1] = t; }
+}
+
+/* the TGs and the reverb from p: the tick stops for it (the main loop writes the queue meanwhile) */
+static void perf_apply(const dx7_perf_t *p)
+{
+	post_ev(EV_ANY, EV_ALL_OFF, 0, 0);
+	while (ev_r != ev_w || disp_t < NTG) ;   /* the tick gives it to every TG */
+	tg_ready = 0;                            /* the next tick does nothing until the end */
+	for (int t = 0; t < NTG; t++) {
+		const dx7_perf_tg_t *g = &p->tg[t];
+		dx7_tg_t *x = &tgs[t];
+		patch_pending[t] = 0;
+		x->off = g->channel == 0;
+		x->channel = g->channel > 16 ? -1 : g->channel - 1;
+		x->vol = g->volume; x->pan = g->pan; x->send = g->send;
+		x->note_lo = g->note_lo; x->note_hi = g->note_hi; x->shift = g->shift;
+		x->bend_range = g->pb_range < 0 ? 0 : g->pb_range > 12 ? 12 : g->pb_range;
+		x->bend_step = g->pb_step < 0 ? 0 : g->pb_step > 12 ? 12 : g->pb_step;
+		x->tune = g->detune; x->mono = g->mono;
+		const int rg[4] = { g->mw_range, g->fc_range, g->bc_range, g->at_range };
+		const int tg4[4] = { g->mw_target, g->fc_target, g->bc_target, g->at_target };
+		dx7_fmmod_t *m[4] = { &x->ctrl.wheel, &x->ctrl.foot, &x->ctrl.breath, &x->ctrl.at };
+		for (int k = 0; k < 4; k++) {
+			const int tk = tg4[k] < 0 || tg4[k] > 7 ? 0 : tg4[k];
+			*m[k] = (dx7_fmmod_t){ rg[k] < 0 || rg[k] > 99 ? 0 : rg[k], tk & 1, (tk >> 1) & 1, (tk >> 2) & 1 };
+		}
+		dx7_ctrl_refresh(&x->ctrl);
+		/* the voice: VoiceData, else its bank and number */
+		int b = -1;
+		for (int i = 0; i < nb; i++) if (bnum[i] == g->bank + 1) b = i;
+		if (b < 0 && nb && bnum[0] < 0 && g->bank < nb) b = g->bank;   /* /dx7: the order of the folder */
+		sel[t].b = b; sel[t].v = g->voice & 31;
+		uint8_t v[156];
+		if (g->has_voice) memcpy(v, g->voice_data, 156); else voice_of(t, v);
+		dx7_tg_patch(x, v);
+		dx7_tg_gains(x);
+		dx7_tg_mix(x);
+		dx7_tg_tune(x);
+		dx7_tg_pbase(x);
+	}
+	int en, fb, d1, w;
+	dx7_perf_reverb(p, &en, &fb, &d1, &w);
+	rvb = en;
+	DX7E(DX7E_RVP_OFS) = (uint32_t)fb | (uint32_t)d1 << 16;
+	DX7E(DX7E_RVW_OFS) = (uint32_t)w;
+	DX7E(DX7E_RVB_OFS) = (uint32_t)rvb;
+	tg_ready = 1;
+}
+
+static int perf_load(int i)
+{
+	char path[80];
+	perf_path(i, path, sizeof path);
+	FILE *f = fopen(path, "rb");
+	if (!f) { snprintf(status, sizeof status, "cannot open %s", path); return -1; }
+	const int n = (int)fread(ptext, 1, sizeof ptext - 1, f);
+	fclose(f);
+	ptext[n < 0 ? 0 : n] = 0;
+	dx7_perf_defaults(&cur_perf);
+	const int k = dx7_perf_parse(&cur_perf, ptext);
+	perf_apply(&cur_perf);
+	cur_p = i;
+	snprintf(status, sizeof status, "performance %d: %d keys", perf[i].num, k);
+	return 0;
+}
+
+/* the TGs now -> a new file (never over one): performance/NNNNNN_DX7x8.ini, NNNNNN = the last + 1 */
+static void perf_save(void)
+{
+	dx7_perf_t p = cur_perf;   /* what the core does not use: as loaded (or MiniDexed's defaults) */
+	if (cur_p < 0) dx7_perf_defaults(&p);
+	for (int t = 0; t < NTG; t++) {
+		dx7_perf_tg_t *g = &p.tg[t];
+		const dx7_tg_t *x = &tgs[t];
+		g->bank = sel[t].b >= 0 && sel[t].b < nb ? (bnum[sel[t].b] > 0 ? bnum[sel[t].b] - 1 : sel[t].b) : 0;
+		g->voice = sel[t].v;
+		g->channel = x->off ? 0 : x->channel < 0 ? 255 : x->channel + 1;
+		g->volume = x->vol; g->pan = x->pan; g->detune = x->tune; g->send = x->send;
+		g->note_lo = x->note_lo; g->note_hi = x->note_hi; g->shift = x->shift;
+		g->pb_range = x->bend_range; g->pb_step = x->bend_step; g->mono = x->mono;
+		const dx7_fmmod_t *m[4] = { &x->ctrl.wheel, &x->ctrl.foot, &x->ctrl.breath, &x->ctrl.at };
+		int *rg[4] = { &g->mw_range, &g->fc_range, &g->bc_range, &g->at_range };
+		int *tg4[4] = { &g->mw_target, &g->fc_target, &g->bc_target, &g->at_target };
+		for (int k = 0; k < 4; k++) { *rg[k] = m[k]->range; *tg4[k] = (m[k]->pitch ? 1 : 0) | (m[k]->amp ? 2 : 0) | (m[k]->eg ? 4 : 0); }
+		g->has_voice = 1;
+		memcpy(g->voice_data, x->patch, 156);   /* as MiniDexed saves: the voice itself */
+	}
+	p.rv_enable = rvb;
+	int num = 2;
+	for (int i = 0; i < np; i++) if (perf[i].num >= num) num = perf[i].num + 1;
+	mkdir("/performance", 0777);
+	char path[80];
+	snprintf(path, sizeof path, "/performance/%06d_DX7x8.ini", num);
+	const int n = dx7_perf_format(&p, ptext, sizeof ptext);
+	FILE *f = fopen(path, "wb");
+	if (!f || (int)fwrite(ptext, 1, (size_t)n, f) != n) { if (f) fclose(f); snprintf(status, sizeof status, "cannot write %s", path); return; }
+	fclose(f);
+	snprintf(status, sizeof status, "saved %s", path + 13);
+	scan_perfs();
+	for (int i = 0; i < np; i++) if (perf[i].num == num) cur_p = i;
+	cur_perf = p;
+}
+
 int main(void)
 {
 	for (unsigned i = 0; i < sizeof pal / sizeof pal[0]; i++) kg_palette((int)i, pal[i]);
@@ -284,7 +478,6 @@ int main(void)
 		sel[t].v = t;
 	}
 	/* the reverb: Freeverb room 0.5, damp 0.2 (the engine's defaults), wet 0.5 */
-	int rvb = 1;
 	DX7E(DX7E_RVW_OFS) = 16384;
 	DX7E(DX7E_RVB_OFS) = 1;
 	DX7E(DX7E_CTRL_OFS) = ctrl;   /* the tick starts: its interrupt follows at once (no late tick from the init) */
@@ -293,6 +486,8 @@ int main(void)
 	scan_banks();
 	tg_ready = 1;
 	for (int t = 0; t < NTG; t++) { sel[t].b = nb ? 0 : -1; select_voice_tg(t); post_ev((uint8_t)t, EV_MIX, 0, 0); }
+	scan_perfs();
+	if (np && !strcmp(perf[0].name, "Default")) perf_load(0);   /* MiniDexed starts with its performance.ini */
 
 	char buf[96];
 	int test_note = 0;
@@ -311,6 +506,9 @@ int main(void)
 				if (k.ch == 't' || k.ch == 'T') { ctrl ^= DX7E_TONE; DX7E(DX7E_CTRL_OFS) = ctrl; }
 				if (k.ch == 'a' || k.ch == 'A') post_ev(EV_ANY, EV_ALL_OFF, 0, 0);
 				if (k.ch == 'r' || k.ch == 'R') { rvb = !rvb; DX7E(DX7E_RVB_OFS) = (uint32_t)rvb; }
+				if ((k.ch == 'p' || k.ch == 'P') && np) perf_load(cur_p + 1 < np ? cur_p + 1 : 0);
+				if ((k.ch == 'o' || k.ch == 'O') && np) perf_load(cur_p > 0 ? cur_p - 1 : np - 1);
+				if (k.ch == 'w' || k.ch == 'W') perf_save();
 				if (k.ch >= '1' && k.ch <= '8') cur_tg = k.ch - '1';
 				if (k.ch == 'c' || k.ch == 'C') {   /* off -> omni -> 1 .. 16 -> off */
 					dx7_tg_t *t = &tgs[cur_tg];
@@ -384,6 +582,9 @@ int main(void)
 				if (frame == 82) post_ev(EV_ANY, 0x80, keys[i], 0);
 			}
 			if (frame == 88) kg_mark(6);
+			/* performances: the setup saved as a new one, then loaded back (an SD image: iss --sd) */
+			if (frame == 95) { printf("perf: %d found, current %d\n", np, cur_p >= 0 ? perf[cur_p].num : 0); perf_save(); printf("perf: %s\n", status); }
+			if (frame == 97 && cur_p >= 0) { perf_load(cur_p); printf("perf: %s, TG2 pan %d send %d\n", status, tgs[1].pan, tgs[1].send); }
 		}
 
 		char name[11];
@@ -393,6 +594,9 @@ int main(void)
 		else if (cur_b == nb) snprintf(buf, sizeof buf, "the MIDI bulk dump");
 		else snprintf(buf, sizeof buf, "%d / %d  %s/%s", cur_b + 1, nb, bdir, bname[cur_b]);
 		row(60, "bank", buf);
+		if (cur_p >= 0) snprintf(buf, sizeof buf, "%d  %s   (%d found; P / O: next / previous, W: save as new)", perf[cur_p].num, perf[cur_p].name, np);
+		else snprintf(buf, sizeof buf, "-   (%d found; P / O: next / previous, W: save as new)", np);
+		row(40, "performance", buf);
 		snprintf(buf, sizeof buf, "TG%d  %2d  %s  algorithm %d  feedback %d", cur_tg + 1, cur_v + 1, name, ct->patch[134] + 1, ct->patch[135]);
 		row(80, "voice", buf);
 		{
