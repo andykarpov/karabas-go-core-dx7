@@ -221,7 +221,7 @@ wire [1:0] ld_kind;
 wire [7:0] ld_data;
 wire [31:0] ld_addr;
 wire ld_active, ld_wr, ld_ready;
-wire [8*1-1:0] sw;
+wire [8*2-1:0] sw;
 wire dvi_only;
 wire ft_cs_n, ft_mosi, ft_spi_on, spi_sck, spi_mosi, spi_cs_n;
 wire [15:0] dbg_addr;
@@ -243,7 +243,7 @@ wire [23:0] matrix_cmd;
 wire matrix_cmd_wr;
 
 kg_mcu2 #(
-	.SW_N(1),
+	.SW_N(2),
 	.CS_FILTER(3),
 	.CAPS(16'h0210),     // bit 4: the core drives LD_READY, bit 9: MIDI IN (the USB MIDI keyboard on PORT 2)
 	.ENABLE_OSD(1),
@@ -344,7 +344,7 @@ dx7_soc soc (
 	.clk(clk_sys),
 	.reset(areset | sw_reset),
 	.ld_kind(ld_kind), .ld_active(ld_active), .ld_addr(ld_addr), .ld_data(ld_data), .ld_wr(ld_wr), .ld_ready(ld_ready),
-	.kbd(kbd), .kbd_wr(kbd_wr), .ms_x(ms_x), .ms_y(ms_y), .ms_z(ms_z), .ms_b(ms_b), .ms_wr(ms_wr), .sw({ 24'd0, sw }),
+	.kbd(kbd), .kbd_wr(kbd_wr), .ms_x(ms_x), .ms_y(ms_y), .ms_z(ms_z), .ms_b(ms_b), .ms_wr(ms_wr), .sw({ 16'd0, sw }),
 	.con_in_data(port_out_data[7:0]), .con_in_wr(port_out_wr[0]), .con_in_ready(con_in_ready),
 	.midi_in_data(port_out_data[23:16]), .midi_in_wr(port_out_wr[2]), .midi_in_ready(midi_in_ready),
 	.con_out_data(con_out_data), .con_out_wr(con_out_wr), .con_out_full(port_in_full[0]),
