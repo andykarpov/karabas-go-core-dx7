@@ -102,6 +102,7 @@ static int close_box(int x, int y, int w)
 static void dialog_run(void)
 {
 	ui.bg = C_PANEL;
+	if (dlg_paint) ui_forget(UI_DLG, UI_IDS);   /* a new window: its widgets draw on it */
 	if (dlg == DLG_LOAD_PERF) {
 		const int x = 140, y = 92, w = 360, h = 300;
 		if (dlg_paint) {

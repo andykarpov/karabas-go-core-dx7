@@ -39,6 +39,7 @@ void ui_init(void);
 void ui_frame(const kg_mouse_t *m, int key, int mods);   /* at the start of a frame */
 void ui_frame_end(void);                                 /* the cursor's shape and place */
 void ui_repaint(void);                                   /* forget the cache: everything draws again */
+void ui_forget(int from, int to);                        /* ids from .. to - 1 draw again */
 void ui_cursor(int shape);
 
 /* the cache: 1 = draw it (what it shows changed) */

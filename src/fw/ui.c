@@ -48,6 +48,7 @@ void ui_init(void)
 }
 
 void ui_repaint(void) { memset(cache, 0, sizeof cache); }
+void ui_forget(int from, int to) { for (int i = from; i < to && i < UI_IDS; i++) cache[i] = 0; }
 
 void ui_frame(const kg_mouse_t *m, int key, int mods)
 {
