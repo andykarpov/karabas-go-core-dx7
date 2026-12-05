@@ -93,6 +93,7 @@ static int tables(const char *logf, const char *expf) {
 extern "C" {
 #include "../engine/dx7_ops.h"
 #include "../engine/dx7_egs.h"
+#include "../engine/dx7_freq.h"
 }
 #include <cmath>
 
@@ -192,6 +193,14 @@ int main(int argc, char **argv) {
     Exp2::init(); Tanh::init(); Sin::init();
     Freqlut::init(fs); Lfo::init(fs); PitchEnv::init(fs); Env::init_sr(fs); Porta::init_sr(fs);
     long bad = 0, samples = 0, runs = 0, badruns = 0;
+    // the frequency model against Freqlut::lookup over the whole range used (0 .. 20 octaves)
+    {
+        long fbad = 0, fn = 0;
+        for (int64_t lf = 0; lf < (20LL << 24); lf += 997, fn++)
+            if (dx7_freq_lookup((int32_t)lf) != Freqlut::lookup((int32_t)lf)) { if (!fbad) fprintf(stderr, "freq %lld: dexed %d model %d\n", (long long)lf, Freqlut::lookup((int32_t)lf), dx7_freq_lookup((int32_t)lf)); fbad++; }
+        printf("freq_check: %ld logfreqs, %ld mismatches\n", fn, fbad);
+        bad += fbad;
+    }
     long frames = 48000, keyoff = 24000;
     for (int a = 1; a < argc; a++) {
         FILE *f = fopen(argv[a], "rb");
