@@ -28,12 +28,42 @@ void dx7_tg_init(dx7_tg_t *t, int tg, int v0, int nv)
 	t->tg = tg; t->v0 = v0; t->nv = nv > DX7_TG_MAXV ? DX7_TG_MAXV : nv;
 	t->channel = -1;
 	t->bend_range = 2;
+	t->note_lo = 0; t->note_hi = 127;
+	t->vol = 127; t->pan = 64; t->send = 0;
 	memcpy(t->patch, dx7_init_voice, 156);
 	for (int i = 0; i < DX7_TG_MAXV; i++) { t->note[i] = -1; t->pitch[i] = -1; }
 	dx7_ctrl_init(&t->ctrl);
 	dx7_lfo_reset(&t->lfo, t->patch + 137);
 	dx7q_cmd(DX7C_TG(tg, DX7C_PBASE), 0);
+	dx7_tg_gains(t);
+	dx7_tg_mix(t);   /* commits */
+}
+
+/* pan: constant power, scaled so that the centre is 1 (the Ф2 level): L = sqrt2 cos(p pi / 2), R = sqrt2 sin;
+   volume linear (MiniDexed: gain = volume / 127); the send 0..99 -> 0..1 */
+#include <math.h>
+void dx7_tg_gains(dx7_tg_t *t)
+{
+	const int pn = t->pan < 0 ? 0 : t->pan > 127 ? 127 : t->pan;
+	const float p = (pn <= 64 ? pn / 128.0f : 0.5f + (pn - 64) / 126.0f) * 1.5707963f;   /* 64: exactly the centre */
+	const float v = (t->vol < 0 ? 0 : t->vol > 127 ? 127 : t->vol) / 127.0f * 32768.0f * 1.4142136f;
+	t->g_l = (uint32_t)(v * cosf(p) + 0.5f);
+	t->g_r = (uint32_t)(v * sinf(p) + 0.5f);
+	t->g_s = (uint32_t)((t->send < 0 ? 0 : t->send > 99 ? 99 : t->send) * 32768 / 99);
+}
+
+void dx7_tg_mix(dx7_tg_t *t)
+{
+	dx7q_cmd(DX7C_TG(t->tg, DX7C_GL), t->g_l);
+	dx7q_cmd(DX7C_TG(t->tg, DX7C_GR), t->g_r);
+	dx7q_cmd(DX7C_TG(t->tg, DX7C_GS), t->g_s);
 	dx7q_commit();
+}
+
+int dx7_tg_takes(const dx7_tg_t *t, const uint8_t *m)
+{
+	if (t->off || m[0] < 0x80 || m[0] >= 0xF0) return 0;
+	return t->channel < 0 || (m[0] & 15) == t->channel;
 }
 
 /* the maximum of each VCED parameter: an operator (21), then 126..155 */
@@ -45,10 +75,10 @@ static const uint8_t gl_max[30] = { 99, 99, 99, 99, 99, 99, 99, 99, 31, 7, 1, 99
    indexed by the patch (LFO rate, pitch EG) never overrun */
 static void sanitize(uint8_t p[156])
 {
-	for (int i = 0; i < 156; i++) {
-		const uint8_t mx = i < 126 ? op_max[i % 21] : gl_max[i - 126];
-		if (p[i] > mx) p[i] = (uint8_t)((float)p[i] / 255 * mx);
-	}
+	for (int op = 0; op < 6; op++)
+		for (int k = 0; k < 21; k++)
+			if (p[op * 21 + k] > op_max[k]) p[op * 21 + k] = (uint8_t)((float)p[op * 21 + k] / 255 * op_max[k]);
+	for (int k = 0; k < 30; k++) if (p[126 + k] > gl_max[k]) p[126 + k] = (uint8_t)((float)p[126 + k] / 255 * gl_max[k]);
 }
 
 /* Dexed: a program change resets the LFO (lfo.reset of the new parameters) */
@@ -85,7 +115,7 @@ static void key_on(dx7_tg_t *t, int note, int vel)
 	const int steal = playing(t, map, best);
 	if (steal) t->steals++;
 	int v = t->v0 + best;
-	int mn = note + (int)t->patch[144] - 24;   /* the transpose of the voice (24 = none) */
+	int mn = note + (int)t->patch[144] - 24 + t->shift;   /* the transpose of the voice (24 = none), the TG's shift */
 	if (mn < 0) mn = 0;
 	if (mn > 127) mn = 127;
 	dx7_notecfg_t c;
@@ -191,11 +221,14 @@ static void bend(dx7_tg_t *t)
 
 void dx7_tg_midi(dx7_tg_t *t, const uint8_t *m, int len)
 {
-	if (len < 1 || m[0] < 0x80 || m[0] >= 0xF0) return;
-	if (t->channel >= 0 && (m[0] & 15) != t->channel) return;
+	if (len < 1 || !dx7_tg_takes(t, m)) return;
 	switch (m[0] & 0xF0) {
 	case 0x90:
-		if (len >= 3 && m[2]) { key_on(t, m[1] & 127, m[2] & 127); break; }
+		if (len >= 3 && m[2]) {
+			const int n = m[1] & 127;
+			if (n >= t->note_lo && n <= t->note_hi) key_on(t, n, m[2] & 127);
+			break;
+		}
 		/* velocity 0: off */
 		/* fall through */
 	case 0x80:

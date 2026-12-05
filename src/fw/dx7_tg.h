@@ -13,6 +13,10 @@ typedef struct {
 	int v0, nv;                   /* its engine voices: v0 .. v0 + nv - 1 */
 	uint8_t patch[156];           /* the voice (Dexed's unpacked order) */
 	int channel;                  /* MIDI channel 0..15, -1 = omni */
+	int off;                      /* takes no MIDI (MiniDexed's channel 0) */
+	int note_lo, note_hi, shift;  /* the notes it takes (0..127) and their shift (semitones, -24..24) */
+	int vol, pan, send;           /* the mix: volume 0..127 (linear), pan 0..127 (64 centre), reverb send 0..99 */
+	uint32_t g_l, g_r, g_s;       /* their gains (dx7_tg_gains), written by dx7_tg_mix */
 	int bend, bend_range;         /* the pitch wheel (-8192..8191), semitones */
 	int sustain;
 	/* per engine voice */
@@ -38,6 +42,9 @@ void dx7_tg_init(dx7_tg_t *t, int tg, int v0, int nv);
 void dx7_tg_patch(dx7_tg_t *t, const uint8_t patch[156]);   /* takes effect at the next note on */
 void dx7_tg_midi(dx7_tg_t *t, const uint8_t *msg, int len); /* one channel message */
 void dx7_tg_all_off(dx7_tg_t *t);
+void dx7_tg_gains(dx7_tg_t *t);                             /* vol / pan / send -> g_l / g_r / g_s (float: not in the tick) */
+void dx7_tg_mix(dx7_tg_t *t);                               /* writes g_l / g_r / g_s (DX7C_GL / GR / GS) */
+int dx7_tg_takes(const dx7_tg_t *t, const uint8_t *msg);   /* a channel message for this TG (on, its channel) */
 int dx7_tg_active(const dx7_tg_t *t);                       /* keys down or held by the sustain pedal */
 void dx7_tg_tick(dx7_tg_t *t);                              /* once a tick (64 samples), after the MIDI of the tick */
 /* room in the engine queue for one more MIDI message (the worst: all notes off = a KEYOFF per voice); the caller
