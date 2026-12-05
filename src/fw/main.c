@@ -20,7 +20,8 @@ enum { C_BG, C_PANEL, C_TEXT, C_DIM, C_ACCENT, C_FRAME, C_OK };
 static const uint32_t pal[] = { 0x101418, 0x1e252c, 0xd8dee4, 0x7c8894, 0xf0a030, 0x3a4652, 0x60c060 };
 
 static volatile uint32_t ticks;
-void kg_audio_irq(void) { DX7E(DX7E_ACK_OFS) = 0; ticks++; kg_midi_drain(); kg_midi_pump(); }
+static void tick_tg(void);
+void kg_audio_irq(void) { DX7E(DX7E_ACK_OFS) = 0; ticks++; kg_midi_drain(); tick_tg(); kg_midi_pump(); }
 
 static void irq_on(void)
 {
@@ -105,11 +106,37 @@ static int load_bank(int b)
 	return 0;
 }
 
+/* Ф3: the TG and the engine queue belong to the tick interrupt (one writer of the queue; MIDI without the frame's
+   jitter). The main loop (UI, SD) hands over: a voice (patch_req + patch_pending), MIDI-like events (ring evq). */
+static uint8_t patch_req[156];
+static volatile int patch_pending, tg_ready;
+typedef struct { uint8_t m[3]; } ev_t;
+#define EV_ALL_OFF 0xFF
+static ev_t evq[64];
+static volatile uint32_t ev_w, ev_r;
+static volatile int pc_req;        /* program change from MIDI: voice + 1, done by the main loop (the bank) */
+static volatile int sx_got;        /* 1: a bulk dump in midi_bank, 2: a single voice taken */
+
+static void post_patch(const uint8_t p[156])
+{
+	while (patch_pending) ;        /* the next tick takes it (1.3 ms) */
+	memcpy(patch_req, p, 156);
+	patch_pending = 1;
+}
+
+static void post_ev(uint8_t a, uint8_t b, uint8_t c)
+{
+	if (ev_w - ev_r >= 64) return;
+	ev_t *e = &evq[ev_w & 63];
+	e->m[0] = a; e->m[1] = b; e->m[2] = c;
+	ev_w++;
+}
+
 static void select_voice(void)
 {
 	uint8_t p[156];
 	if (cur_b < 0 || !bank_len || dx7_bank_unpack(bank, bank_len, cur_v, p) < 0) memcpy(p, dx7_init_voice, 156);
-	dx7_tg_patch(&tg, p);
+	post_patch(p);
 }
 
 static void select_bank(int b)
@@ -127,22 +154,22 @@ static uint8_t sx[4200];
 static int sx_n, in_sx;
 static uint8_t msg[3];
 static int msg_n, msg_need;
-static unsigned nmidi, nnotes, nsx;
+static volatile unsigned nmidi, nnotes, nsx;
 
+/* in the tick interrupt: no stdio here (main formats the status) */
 static void sysex_done(void)
 {
 	nsx++;
-	/* a 32 voice bulk dump: F0 43 0n 09 20 00 <4096> sum F7 */
-	if (sx_n == 4104 && sx[1] == 0x43 && sx[3] == 0x09) {
-		memcpy(midi_bank, sx, 4104); midi_bank_ok = 1;
-		snprintf(status, sizeof status, "bulk dump in: the MIDI bank");
-		select_bank(nb);
+	/* a 32 voice bulk dump: F0 43 0n 09 20 00 <4096> sum F7 (main selects it) */
+	if (sx_n == 4104 && sx[1] == 0x43 && sx[3] == 0x09 && !sx_got) {
+		memcpy(midi_bank, sx, 4104);
+		sx_got = 1;
 	/* a single voice: F0 43 0n 00 01 1B <155> sum F7 (VCED: the unpacked order) */
 	} else if (sx_n == 163 && sx[1] == 0x43 && sx[3] == 0x00) {
 		uint8_t p[156];
 		memcpy(p, sx + 6, 155); p[155] = 0x3F;
 		dx7_tg_patch(&tg, p);
-		snprintf(status, sizeof status, "single voice in");
+		sx_got = 2;
 	}
 }
 
@@ -166,9 +193,22 @@ static void midi_byte(uint8_t b)
 	if (!msg_need) return;
 	msg[msg_n++] = b;
 	if (msg_n < msg_need) return;
-	if ((msg[0] & 0xF0) == 0xC0) { cur_v = msg[1] & 31; select_voice(); }
+	if ((msg[0] & 0xF0) == 0xC0) pc_req = (msg[1] & 31) + 1;
 	else if ((msg[0] & 0xF0) != 0xD0) { if ((msg[0] & 0xF0) == 0x90 && msg[2]) nnotes++; dx7_tg_midi(&tg, msg, msg_n); }
 	msg_n = 1;   /* running status */
+}
+
+static void tick_tg(void)
+{
+	if (!tg_ready) return;
+	if (patch_pending) { dx7_tg_patch(&tg, patch_req); patch_pending = 0; }
+	while (ev_r != ev_w) {
+		const ev_t *e = &evq[ev_r & 63];
+		if (e->m[0] == EV_ALL_OFF) dx7_tg_all_off(&tg);
+		else dx7_tg_midi(&tg, e->m, 3);
+		ev_r++;
+	}
+	for (int b; (b = kg_midi_in()) >= 0; ) midi_byte((uint8_t)b);
 }
 
 int main(void)
@@ -190,6 +230,7 @@ int main(void)
 	int mix = 3;
 	DX7E(DX7E_MIX_OFS) = (uint32_t)mix;
 	DX7E(DX7E_CTRL_OFS) = ctrl;
+	dx7_tg_init(&tg, 0, 0, 128);
 	irq_on();
 
 	if (bench) {
@@ -206,8 +247,8 @@ int main(void)
 			printf("reverb: 4800 samples, out %d %d\n", rout[0], rout[127]);
 		}
 	}
-	dx7_tg_init(&tg, 0, 0, 128);
 	scan_banks();
+	tg_ready = 1;
 	select_bank(nb ? 0 : -1);
 
 	char buf[96];
@@ -225,18 +266,19 @@ int main(void)
 			default:
 				if (k.type != KG_KEY_DOWN) break;
 				if (k.ch == 't' || k.ch == 'T') { ctrl ^= DX7E_TONE; DX7E(DX7E_CTRL_OFS) = ctrl; }
-				if (k.ch == 'a' || k.ch == 'A') dx7_tg_all_off(&tg);
+				if (k.ch == 'a' || k.ch == 'A') post_ev(EV_ALL_OFF, 0, 0);
 				if (k.ch == '-' && mix < 7) DX7E(DX7E_MIX_OFS) = (uint32_t)++mix;   /* quieter */
 				if (k.ch == '=' && mix > 0) DX7E(DX7E_MIX_OFS) = (uint32_t)--mix;   /* louder (0: Dexed's level) */
 				if (k.ch == ' ') {
-					uint8_t m[3] = { (uint8_t)(test_note ? 0x80 : 0x90), 60, 100 };
+					post_ev((uint8_t)(test_note ? 0x80 : 0x90), 60, 100);
 					test_note = !test_note;
-					dx7_tg_midi(&tg, m, 3);
 				}
 				break;
 			}
 		}
-		for (int b; (b = kg_midi_in()) >= 0; ) midi_byte((uint8_t)b);
+		if (pc_req) { cur_v = pc_req - 1; pc_req = 0; select_voice(); }
+		if (sx_got == 1) { midi_bank_ok = 1; snprintf(status, sizeof status, "bulk dump in: the MIDI bank"); select_bank(nb); sx_got = 0; }
+		if (sx_got == 2) { snprintf(status, sizeof status, "single voice in"); sx_got = 0; }
 		const kg_mouse_t *m = kg_mouse();
 		kg_cursor_at(m->x, m->y, 1);
 
@@ -244,9 +286,8 @@ int main(void)
 			/* a chord of 0.5 s, then its release */
 			static const uint8_t keys[] = { 48, 60, 64, 67 };
 			for (unsigned i = 0; i < sizeof keys; i++) {
-				uint8_t on[3] = { 0x90, keys[i], 100 }, off[3] = { 0x80, keys[i], 0 };
-				if (frame == 1) dx7_tg_midi(&tg, on, 3);
-				if (frame == 31) dx7_tg_midi(&tg, off, 3);
+				if (frame == 1) post_ev(0x90, keys[i], 100);
+				if (frame == 31) post_ev(0x80, keys[i], 0);
 			}
 		}
 
