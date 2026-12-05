@@ -14,6 +14,10 @@
 #define DX7E_CFREE_OFS 0x1028u   /* R: free entries of the queue (512); W: any: push the commit marker */
 #define DX7E_MIX_OFS   0x102Cu   /* W: bits 2..0 the mix shift (the voice sum >> shift, default 3) */
 #define DX7E_FMST_OFS  0x1030u   /* R: bits 31..16 passes that waited for the queue (late), 15..0 pushes lost (queue full) */
+#define DX7E_RVB_OFS   0x1034u   /* W: bit 0 the reverb on (taken at a block of 32); R: blocks it did not finish in time */
+#define DX7E_RVP_OFS   0x1038u   /* W: bits 14..0 the combs' feedback, 30..16 their damp1 (Q15, < 1; Freeverb's
+                                    feedback = room * 0.28 + 0.7, damp1 = damp * 0.4) */
+#define DX7E_RVW_OFS   0x103Cu   /* W: the wet gain (Q15, 16 bits); the wet is added to the mix 64 samples after */
 #define DX7E_PLAY_OFS  0x1040u   /* R 0x1040..0x104C: voices 32 w .. 32 w + 31 playing (Dexed's Dx7Note::isPlaying: a
                                     carrier (OUT_BUS_ADD) whose envelope is not done or has L4 > 0), the last pass */
 #define DX7E_WIN       0x2000u

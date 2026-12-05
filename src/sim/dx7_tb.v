@@ -28,6 +28,10 @@ module dx7_tb (
 	output wire signed [15:0] pcm_l,       // the engine (dx7_engine), a sample per toggle of pcm_t
 	output wire signed [15:0] pcm_r,
 	output wire pcm_t,
+	// the reverb's ports (hierarchical: tb_rtl checks it against its C model)
+	output wire rv_smp, output wire signed [15:0] rv_send, output wire rv_en, output wire [14:0] rv_fb,
+	output wire [14:0] rv_damp1, output wire [15:0] rv_wet, output wire rv_stb, output wire signed [15:0] rv_l,
+	output wire signed [15:0] rv_r, output wire [15:0] rv_over,
 	output wire [12:0] sdr_a,
 	output wire [1:0] sdr_ba,
 	input wire [15:0] sdr_dq_i,
@@ -108,4 +112,15 @@ dx7_video video (
 	.cur_x(cur_x), .cur_y(cur_y), .cur_on(cur_on), .vpage(vpage), .vpage_row(vpage_row), .frame_t(frame_t),
 	.clk_pix(clk_pix), .rgb(rgb), .hs(hs), .vs(vs), .de(de)
 );
+assign rv_smp = soc.engine.reverb.smp_stb;
+assign rv_send = soc.engine.reverb.send;
+assign rv_en = soc.engine.reverb.en;
+assign rv_fb = soc.engine.reverb.fb;
+assign rv_damp1 = soc.engine.reverb.damp1;
+assign rv_wet = soc.engine.reverb.wet;
+assign rv_stb = soc.engine.reverb.wet_stb;
+assign rv_l = soc.engine.reverb.wet_l;
+assign rv_r = soc.engine.reverb.wet_r;
+assign rv_over = soc.engine.reverb.overrun;
+
 endmodule

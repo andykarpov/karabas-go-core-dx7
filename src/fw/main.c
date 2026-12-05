@@ -16,7 +16,6 @@
 #include "mmio.h"
 #include "dx7_engine.h"
 #include "dx7_tg.h"
-#include "dx7_reverb.h"
 
 enum { C_BG, C_PANEL, C_TEXT, C_DIM, C_ACCENT, C_FRAME, C_OK };
 static const uint32_t pal[] = { 0x101418, 0x1e252c, 0xd8dee4, 0x7c8894, 0xf0a030, 0x3a4652, 0x60c060 };
@@ -235,10 +234,9 @@ static void tick_tg(void)
 	for (int t = 0; t < NTG; t++) if (patch_pending[t]) { dx7_tg_patch(&tgs[t], patch_req[t]); patch_pending[t] = 0; }
 	/* the budget: TG work only in the first 40 of the tick's 64 samples (a note on costs ~6: cold caches, its code
 	   and tables in the SDRAM); a message goes to the TGs one by one and goes on next tick if the budget ends
-	   (a chord on 8 layered TGs takes a few ticks, not one interrupt of 150 samples); room for the worst step:
-	   all notes off of one TG */
+	   (a chord on 8 layered TGs takes a few ticks, not one interrupt of 150 samples); room for the worst step */
 	dbg_ev = 0;
-#define TICK_BUDGET_OK() (DX7E(DX7E_SMP_OFS) - s0 < 40u && dx7q_room() >= DX7_TG_MAXV / NTG + 8)
+#define TICK_BUDGET_OK() (DX7E(DX7E_SMP_OFS) - s0 < 40u && dx7q_room() >= 48)   /* > a note on (40, dx7_tg.c) or all off of a TG */
 	for (;;) {
 		while (disp_t < NTG) {
 			if (!TICK_BUDGET_OK()) goto out;
@@ -269,7 +267,7 @@ int main(void)
 	gfx_text(24, 20, "DX7 x8", C_ACCENT, C_PANEL, FONT_B);
 	gfx_text(88, 20, "- F2 engine check", C_TEXT, C_PANEL, FONT_N);
 	gfx_text(24, SCR_H - 44, "1-8 TG  L/R voice  Up/Dn bank  C channel  [ ] pan  , . vol  Space C4  A all off  T tone  - = mix", C_DIM, C_PANEL, FONT_S);
-	gfx_text(24, SCR_H - 30, "MIDI in: notes, program change, pitch bend, sustain; SysEx: a 32-voice bank or one voice", C_DIM, C_PANEL, FONT_S);
+	gfx_text(24, SCR_H - 30, "R reverb  ; ' send   MIDI in: notes, program change, bend, sustain; SysEx: a bank or one voice", C_DIM, C_PANEL, FONT_S);
 	cursor_arrow();
 	kg_mouse_bounds(SCR_W, SCR_H);
 
@@ -278,32 +276,23 @@ int main(void)
 	DX7E(DX7E_TICK_OFS) = 64;
 	int mix = 3;
 	DX7E(DX7E_MIX_OFS) = (uint32_t)mix;
-	DX7E(DX7E_CTRL_OFS) = ctrl;
 	dx7_mod_init();
 	for (int t = 0; t < NTG; t++) {
 		dx7_tg_init(&tgs[t], t, 16 * t, 16);
 		tgs[t].off = t != 0;   /* TG1 omni, the others off */
+		tgs[t].send = 20; dx7_tg_gains(&tgs[t]);   /* a little reverb until the performances (Ф3 step 6) */
 		sel[t].v = t;
 	}
+	/* the reverb: Freeverb room 0.5, damp 0.2 (the engine's defaults), wet 0.5 */
+	int rvb = 1;
+	DX7E(DX7E_RVW_OFS) = 16384;
+	DX7E(DX7E_RVB_OFS) = 1;
+	DX7E(DX7E_CTRL_OFS) = ctrl;   /* the tick starts: its interrupt follows at once (no late tick from the init) */
 	irq_on();
 
-	if (bench) {
-		/* Ф3 step 2: the cost of a CPU reverb (Freeverb stereo, blocks of 64 as the tick): ISS marks 1 -> 2 */
-		static int16_t rin[64], rout[128];
-		if (dx7_reverb_init() == 0) {
-			uint32_t r = 1;
-			kg_mark(1);
-			for (int b = 0; b < 75; b++) {
-				for (int j = 0; j < 64; j++) { r = r * 1103515245u + 12345u; rin[j] = (int16_t)(r >> 16); }
-				dx7_reverb_block(rin, rout, 64);
-			}
-			kg_mark(2);
-			printf("reverb: 4800 samples, out %d %d\n", rout[0], rout[127]);
-		}
-	}
 	scan_banks();
 	tg_ready = 1;
-	for (int t = 0; t < NTG; t++) { sel[t].b = nb ? 0 : -1; select_voice_tg(t); }
+	for (int t = 0; t < NTG; t++) { sel[t].b = nb ? 0 : -1; select_voice_tg(t); post_ev((uint8_t)t, EV_MIX, 0, 0); }
 
 	char buf[96];
 	int test_note = 0;
@@ -321,6 +310,7 @@ int main(void)
 				if (k.type != KG_KEY_DOWN) break;
 				if (k.ch == 't' || k.ch == 'T') { ctrl ^= DX7E_TONE; DX7E(DX7E_CTRL_OFS) = ctrl; }
 				if (k.ch == 'a' || k.ch == 'A') post_ev(EV_ANY, EV_ALL_OFF, 0, 0);
+				if (k.ch == 'r' || k.ch == 'R') { rvb = !rvb; DX7E(DX7E_RVB_OFS) = (uint32_t)rvb; }
 				if (k.ch >= '1' && k.ch <= '8') cur_tg = k.ch - '1';
 				if (k.ch == 'c' || k.ch == 'C') {   /* off -> omni -> 1 .. 16 -> off */
 					dx7_tg_t *t = &tgs[cur_tg];
@@ -328,12 +318,14 @@ int main(void)
 					else if (t->channel < 15) t->channel++;
 					else { t->off = 1; post_ev((uint8_t)cur_tg, EV_ALL_OFF, 0, 0); }
 				}
-				if (k.ch == '[' || k.ch == ']' || k.ch == ',' || k.ch == '.') {
+				if (k.ch == '[' || k.ch == ']' || k.ch == ',' || k.ch == '.' || k.ch == ';' || k.ch == '\'') {
 					dx7_tg_t *t = &tgs[cur_tg];
 					if (k.ch == '[') t->pan = t->pan > 8 ? t->pan - 8 : 0;
 					if (k.ch == ']') t->pan = t->pan < 119 ? t->pan + 8 : 127;
 					if (k.ch == ',') t->vol = t->vol > 8 ? t->vol - 8 : 0;
 					if (k.ch == '.') t->vol = t->vol < 119 ? t->vol + 8 : 127;
+					if (k.ch == ';') t->send = t->send > 10 ? t->send - 10 : 0;
+					if (k.ch == '\'') t->send = t->send < 89 ? t->send + 10 : 99;
 					dx7_tg_gains(t);
 					post_ev((uint8_t)cur_tg, EV_MIX, 0, 0);
 				}
@@ -381,7 +373,7 @@ int main(void)
 			/* 8 TG at once: all omni, voices 1..8 of the bank, panned left to right; a chord of 4 = 32 voices */
 			if (frame == 60) {
 				for (int t = 0; t < NTG; t++) {
-					tgs[t].off = 0; tgs[t].channel = -1; tgs[t].pan = t * 127 / 7; dx7_tg_gains(&tgs[t]);
+					tgs[t].off = 0; tgs[t].channel = -1; tgs[t].pan = t * 127 / 7; tgs[t].send = 40; dx7_tg_gains(&tgs[t]);
 					sel[t].v = t; select_voice_tg(t);
 					post_ev((uint8_t)t, EV_MIX, 0, 0);
 				}
@@ -415,7 +407,9 @@ int main(void)
 		row(120, "engine", buf);
 		snprintf(buf, sizeof buf, "%u bytes, %u notes, %u SysEx, lost %lu", nmidi, nnotes, nsx, (unsigned long)kg_midi_lost());
 		row(140, "MIDI in", buf);
-		row(160, "test tone", (ctrl & DX7E_TONE) ? "on (750 Hz square)" : "off");
+		snprintf(buf, sizeof buf, "tone %s   reverb %s, late blocks %lu", (ctrl & DX7E_TONE) ? "on (750 Hz)" : "off",
+		         rvb ? "on" : "off", (unsigned long)DX7E(DX7E_RVB_OFS));
+		row(160, "tone, reverb", buf);
 		snprintf(buf, sizeof buf, "voice sum >> %d   (- / =; 0 = Dexed's level, may clip)", mix);
 		row(200, "mix", buf);
 		row(180, "status", status[0] ? status : "-");
@@ -428,14 +422,14 @@ int main(void)
 			dx7_voice_name(g->patch, tn);
 			if (g->off) strcpy(chs, "off"); else if (g->channel < 0) strcpy(chs, "omni"); else snprintf(chs, sizeof chs, "ch %d", g->channel + 1);
 			snprintf(lab, sizeof lab, "TG%d", t + 1);
-			snprintf(buf, sizeof buf, "%c %-5s %2d %s  vol %3d pan %3d  keys %2d", t == cur_tg ? '>' : ' ', chs, sel[t].v + 1, tn,
-			         g->vol, g->pan, dx7_tg_active(g));
+			snprintf(buf, sizeof buf, "%c %-5s %2d %s  vol %3d pan %3d rev %2d  keys %2d", t == cur_tg ? '>' : ' ', chs,
+			         sel[t].v + 1, tn, g->vol, g->pan, g->send, dx7_tg_active(g));
 			row(250 + 20 * t, lab, buf);
 		}
 
 		if (bench && frame == 3) kg_shot("f2");
 		if (bench && frame == 70) kg_shot("f8");
-		if (bench && frame == 92) {
+		if (bench && frame == 112) {
 			printf("F2 frames %lu samples %lu ticks %lu banks %d voice '%s' queue lost %lu; the longest tick %lu samples (tick %lu)\n",
 			       (unsigned long)frame + 1, (unsigned long)smp, (unsigned long)ticks, nb, name, (unsigned long)(st & 0xffff),
 			       (unsigned long)irq_max, (unsigned long)irq_max_tick);
