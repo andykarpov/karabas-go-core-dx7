@@ -178,7 +178,7 @@ int main(void)
 	gfx_rect(8, 8, SCR_W - 16, SCR_H - 16, C_FRAME);
 	gfx_text(24, 20, "DX7 x8", C_ACCENT, C_PANEL, FONT_B);
 	gfx_text(88, 20, "- F2 engine check", C_TEXT, C_PANEL, FONT_N);
-	gfx_text(24, SCR_H - 44, "Left / Right: voice   Up / Down: bank   Space: test note C4   A: all notes off   T: test tone", C_DIM, C_PANEL, FONT_S);
+	gfx_text(24, SCR_H - 44, "Left / Right: voice   Up / Down: bank   Space: note C4   A: all off   T: test tone   - / =: mix", C_DIM, C_PANEL, FONT_S);
 	gfx_text(24, SCR_H - 30, "MIDI in: notes, program change, pitch bend, sustain; SysEx: a 32-voice bank or one voice", C_DIM, C_PANEL, FONT_S);
 	cursor_arrow();
 	kg_mouse_bounds(SCR_W, SCR_H);
@@ -186,7 +186,8 @@ int main(void)
 	const int bench = kg_bench();
 	uint32_t ctrl = DX7E_RUN;
 	DX7E(DX7E_TICK_OFS) = 64;
-	DX7E(DX7E_MIX_OFS) = 3;
+	int mix = 3;
+	DX7E(DX7E_MIX_OFS) = (uint32_t)mix;
 	DX7E(DX7E_CTRL_OFS) = ctrl;
 	irq_on();
 
@@ -210,6 +211,8 @@ int main(void)
 				if (k.type != KG_KEY_DOWN) break;
 				if (k.ch == 't' || k.ch == 'T') { ctrl ^= DX7E_TONE; DX7E(DX7E_CTRL_OFS) = ctrl; }
 				if (k.ch == 'a' || k.ch == 'A') dx7_tg_all_off(&tg);
+				if (k.ch == '-' && mix < 7) DX7E(DX7E_MIX_OFS) = (uint32_t)++mix;   /* quieter */
+				if (k.ch == '=' && mix > 0) DX7E(DX7E_MIX_OFS) = (uint32_t)--mix;   /* louder (0: Dexed's level) */
 				if (k.ch == ' ') {
 					uint8_t m[3] = { (uint8_t)(test_note ? 0x80 : 0x90), 60, 100 };
 					test_note = !test_note;
@@ -249,6 +252,8 @@ int main(void)
 		snprintf(buf, sizeof buf, "%u bytes, %u notes, %u SysEx, lost %lu", nmidi, nnotes, nsx, (unsigned long)kg_midi_lost());
 		row(140, "MIDI in", buf);
 		row(160, "test tone", (ctrl & DX7E_TONE) ? "on (750 Hz square)" : "off");
+		snprintf(buf, sizeof buf, "voice sum >> %d   (- / =; 0 = Dexed's level, may clip)", mix);
+		row(200, "mix", buf);
 		row(180, "status", status[0] ? status : "-");
 
 		if (bench && frame == 3) kg_shot("f2");
