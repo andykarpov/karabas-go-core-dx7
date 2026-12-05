@@ -18,17 +18,36 @@ static int ch_get(const app_tg_t *a) { return a->off ? 0 : a->channel < 0 ? 17 :
 static void ch_set(app_tg_t *a, int v) { a->off = v == 0; a->channel = v == 17 || v == 0 ? -1 : v - 1; }
 static const char *fmt_ch(int v) { return v == 0 ? "off" : v == 17 ? "omni" : ui_fmt_d(v); }
 
+/* a strip's background and labels; its widgets draw again */
+static void strip_paint(int t)
+{
+	const int x = t * SW;
+	gfx_fill(x + 1, 26, SW - 2, 306, t == cur_tg ? C_SEL : C_BG);
+	if (t == cur_tg) gfx_hline(x + 1, 26, SW - 2, C_ACCENT);
+	static const char *const lab[5] = { "ch", "lo", "hi", "shift", "det" };
+	for (int i = 0; i < 5; i++) gfx_text(x + 6, 79 + i * 16, lab[i], C_DIM, -1, FONT_S);
+	gfx_text(x + 6, 170, "pan", C_DIM, -1, FONT_S);
+	gfx_text(x + 6, 198, "reverb", C_DIM, -1, FONT_S);
+	ui_forget(ID(t, 0), ID(t + 1, 0));
+}
+
+/* another TG selected: only the two strips again (a whole screen takes ~4 frames); done at the start of the next
+   perf_run, so that no strip is half drawn in the old colours */
+static int want_tg = -1;
+void perf_select(int t) { want_tg = t; }
+static void select_now(void)
+{
+	const int t = want_tg, old = cur_tg;
+	want_tg = -1;
+	if (t < 0 || t == old) return;
+	cur_tg = t;
+	strip_paint(old);
+	strip_paint(t);
+}
+
 void perf_paint(void)
 {
-	for (int t = 0; t < NTG; t++) {
-		const int x = t * SW;
-		gfx_fill(x + 1, 26, SW - 2, 306, t == cur_tg ? C_SEL : C_BG);
-		if (t == cur_tg) gfx_hline(x + 1, 26, SW - 2, C_ACCENT);
-		static const char *const lab[5] = { "ch", "lo", "hi", "shift", "det" };
-		for (int i = 0; i < 5; i++) gfx_text(x + 6, 79 + i * 16, lab[i], C_DIM, -1, FONT_S);
-		gfx_text(x + 6, 170, "pan", C_DIM, -1, FONT_S);
-		gfx_text(x + 6, 198, "reverb", C_DIM, -1, FONT_S);
-	}
+	for (int t = 0; t < NTG; t++) strip_paint(t);
 	/* the selected TG */
 	const int y0 = 336;
 	gfx_fill(4, y0, 392, SCR_H - y0 - 4, C_BG); gfx_rect(4, y0, 392, SCR_H - y0 - 4, C_FRAME);
@@ -69,6 +88,7 @@ static void save_as_done(const char *name) { perf_save_as(name); pname_p = -2; }
 
 void perf_run(void)
 {
+	select_now();
 	for (int t = 0; t < NTG; t++) {
 		const int x = t * SW;
 		app_tg_t *a = &app_tg[t];
@@ -79,7 +99,7 @@ void perf_run(void)
 		char b[24];
 		snprintf(b, sizeof b, "TG%d", t + 1);
 		ui_area(ID(t, 0), x + 1, 26, SW - 2, 20, 0);
-		if (ui_clicked(ID(t, 0)) && t != cur_tg) { cur_tg = t; ui_want_repaint(); }
+		if (ui_clicked(ID(t, 0))) perf_select(t);
 		ui_text(ID(t, 0), x + 6, 29, 40, b, t == cur_tg ? C_ACCENT : on ? C_TEXT : C_OFF, FONT_B);
 		ui_dot(ID(t, 1), x + SW - 14, 34, dx7_tg_active(&tgs[t]) > 0);
 		const int st = ui_area(ID(t, 2), x + 1, 46, SW - 2, 26, 0);

@@ -148,8 +148,10 @@ void ui_run(void)
 	/* the keys of every screen (not while a name is typed) */
 	if (!ui.focus && !dlg) {
 		if (ui.key == 0x100 + 0x2B) { ui_goto((ui_scr + 1) % 3); ui.key = 0; }                    /* Tab */
-		else if (ui.key >= '1' && ui.key <= '8') { cur_tg = ui.key - '1'; repaint = 1; ui.key = 0; }
+		else if (ui.key >= '1' && ui.key <= '8') { if (ui_scr == SCR_PERF) perf_select(ui.key - '1'); else cur_tg = ui.key - '1'; ui.key = 0; }
 	}
+	const uint64_t t0 = kg_time_us();
+	const int was = repaint;
 	if (repaint) {
 		repaint = 0;
 		ui_repaint();
@@ -162,6 +164,7 @@ void ui_run(void)
 	topbar_run();
 	if (dlg) { dialog_run(); return; }
 	if (ui_scr == SCR_PERF) perf_run(); else if (ui_scr == SCR_VOICE) voice_run(); else lib_run();
+	if (was && kg_bench()) printf("ui: screen %d painted in %lu us\n", ui_scr, (unsigned long)(kg_time_us() - t0));
 }
 
 /* ------------------------------------------------------------------ the bench: a mouse script (frames from 100) */
@@ -193,7 +196,21 @@ static const struct { uint16_t f; int16_t x, y; uint8_t b; int8_t w; const char 
 	{ 179, 230, 12, 1, 0, 0 }, { 180, 230, 12, 0, 0, 0 },
 	{ 182, 210, 194, 1, 0, 0 }, { 183, 210, 194, 0, 0, 0 }, { 185, 600, 460, 0, 0, "ui-voice-op6" },
 	{ 187, 170, 38, 0, 1, 0 }, { 189, 600, 460, 0, 0, "ui-voice-alg6" },
+	/* PERFORMANCE, Save as: the name typed (ui_bench_key), Enter */
+	{ 190, 120, 12, 1, 0, 0 }, { 191, 120, 12, 0, 0, 0 },
+	{ 193, 590, 459, 1, 0, 0 }, { 194, 590, 459, 0, 0, 0 }, { 202, 600, 300, 0, 0, "ui-saveas-typed" },
 };
+
+/* the bench's keys (0x100 + usage: Enter 0x28, Backspace 0x2A, Tab 0x2B) */
+int ui_bench_key(uint32_t frame)
+{
+	static const struct { uint16_t f; int k; } keys[] = {
+		{ 196, 0x12A }, { 197, 0x12A }, { 198, 0x12A }, { 199, 0x12A }, { 200, 0x12A }, { 201, 'X' }, { 203, 0x128 },
+		{ 206, 0x12B }, { 208, '3' },
+	};
+	for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++) if (keys[i].f == frame) return keys[i].k;
+	return 0;
+}
 
 void ui_bench_input(uint32_t frame, kg_mouse_t *m)
 {

@@ -455,6 +455,7 @@ void app_reverb(void)
 
 int perf_load(int i)
 {
+	ui_busy();
 	char path[80];
 	perf_path(i, path, sizeof path);
 	FILE *f = fopen(path, "rb");
@@ -474,6 +475,7 @@ int perf_load(int i)
 /* the TGs now -> the performance file at path */
 static int perf_write(const char *path)
 {
+	ui_busy();
 	dx7_perf_t p = cur_perf;   /* what the core does not use: as loaded (or MiniDexed's defaults) */
 	for (int t = 0; t < NTG; t++) {
 		dx7_perf_tg_t *g = &p.tg[t];
@@ -580,6 +582,7 @@ int app_channel_of(int t) { return tgs[t].off || tgs[t].channel < 0 ? 0 : tgs[t]
 /* ------------------------------------------------------------------ the library's files */
 int bank_read(int b, uint8_t d[4104])
 {
+	ui_busy();
 	if (b == nb) { if (!midi_bank_ok) return -1; memcpy(d, midi_bank, 4104); return 0; }
 	if (b < 0 || b >= nb) return -1;
 	char path[96];
@@ -595,6 +598,7 @@ int bank_read(int b, uint8_t d[4104])
 
 int bank_write(const char *file, const uint8_t d[4104])
 {
+	ui_busy();
 	static uint8_t m[4104];
 	memcpy(m, d, 4104);
 	m[0] = 0xF0; m[1] = 0x43; m[2] = 0; m[3] = 0x09; m[4] = 0x20; m[5] = 0x00;
@@ -616,6 +620,7 @@ int bank_write(const char *file, const uint8_t d[4104])
 
 int bank_delete(int b)
 {
+	ui_busy();
 	if (b < 0 || b >= nb) return -1;
 	char path[96];
 	snprintf(path, sizeof path, "%s/%s", bdir, bname[b]);
@@ -672,15 +677,17 @@ int main(void)
 
 	static int keyq[16];
 	unsigned kq_w = 0, kq_r = 0;
+	int mods = 0;   /* the modifiers held (every event has them, a modifier's own too) */
 	for (uint32_t frame = 0;; frame++) {
 		kg_input_poll();
 		kg_key_t k;
-		int mods = 0;
 		while (kg_key_get(&k)) {
-			if (k.type == KG_KEY_UP) continue;
 			mods = k.mods;
-			if (kq_w - kq_r < 16) keyq[kq_w++ & 15] = k.ch ? (uint8_t)k.ch : 0x100 + k.usage;
+			if (k.type == KG_KEY_UP || k.usage >= 0xE0) continue;
+			/* printable: the character; Enter, Esc, Backspace, Tab and the rest: 0x100 + the HID usage */
+			if (kq_w - kq_r < 16) keyq[kq_w++ & 15] = k.ch >= 32 && k.ch < 127 ? (uint8_t)k.ch : 0x100 + k.usage;
 		}
+		if (bench) { const int bk = ui_bench_key(frame); if (bk && kq_w - kq_r < 16) keyq[kq_w++ & 15] = bk; }
 		const int key = kq_r != kq_w ? keyq[kq_r++ & 15] : 0;   /* a key a frame */
 
 		for (int t = 0; t < NTG; t++) if (pc_req[t]) { sel[t].v = pc_req[t] - 1; pc_req[t] = 0; select_voice_tg(t); }
@@ -748,6 +755,11 @@ int main(void)
 			if (frame == 97 && cur_p >= 0) { perf_load(cur_p); printf("perf: %s, TG2 pan %d send %d\n", status, tgs[1].pan, tgs[1].send); }
 			/* the UI: the sketch's performance (the bench's SD image has it), TG2 selected */
 			if (frame == 99) { for (int i = 0; i < np; i++) if (!strcmp(perf[i].name, "Split Piano")) perf_load(i); cur_tg = 1; ui_goto(SCR_PERF); }
+			/* a routing change with a key down: the TG's notes go off (set_take) */
+			if (frame == 212) { post_ev(EV_ANY, 0x91, 36, 100); }   /* TG1: channel 2 (the bench's wheel), C1 */
+			if (frame == 214) printf("routing: TG1 keys down %d\n", dx7_tg_active(&tgs[0]));
+			if (frame == 215) { app_tg[0].shift = 0; app_tg_changed(0); }
+			if (frame == 218) printf("routing: TG1 shift %d, keys down %d after the change\n", tgs[0].shift, dx7_tg_active(&tgs[0]));
 			if (frame == UI_BENCH_END) {
 				const uint32_t st = DX7E(DX7E_FMST_OFS), smp = DX7E(DX7E_SMP_OFS);
 				printf("frames %lu samples %lu ticks %lu banks %d queue lost %lu late %lu; the longest tick %lu samples (tick %lu)\n",

@@ -45,7 +45,6 @@ static void new_bank(void)
 	for (int v = 0; v < 32; v++) dx7_voice_pack(dx7_init_voice, data + 6 + v * 128);
 	lb = -1; ok = 1; mod = 1; lv = 0;
 	names_make();
-	ui_want_repaint();
 }
 
 static const char *bank_item(int i) { return ui_bank_short(i); }
@@ -66,10 +65,10 @@ void lib_paint(void)
 	gfx_text(496, 312, "delete: asks first", C_DIM, -1, FONT_S);
 }
 
-static void bank_switch(void) { open_bank(pend_b); ui_want_repaint(); }
+static void bank_switch(void) { open_bank(pend_b); }
 static void do_delete(void)
 {
-	if (bank_delete(lb) == 0) { banks_rescan(); open_bank(nb ? 0 : -1); lsel = 0; ui_want_repaint(); }
+	if (bank_delete(lb) == 0) { banks_rescan(); open_bank(nb ? 0 : -1); lsel = 0; }
 }
 
 static void save_as(const char *name)
@@ -89,7 +88,6 @@ static void save_as(const char *name)
 	banks_rescan();
 	for (int i = 0; i < nb; i++) if (!strcmp(bname[i], file)) { lb = i; lsel = i; }
 	mod = 0;
-	ui_want_repaint();
 }
 
 /* voice k onto slot j: move (the ones between shift) or copy */
@@ -137,6 +135,7 @@ void lib_enter(int t)
 void lib_run(void)
 {
 	if (lb == -2) lib_enter(cur_tg);
+	if (lb >= 0) lsel = lb;   /* a switch refused (the changes kept): the list shows the bank again */
 	ui.bg = C_PANEL;
 	/* the banks (and the MIDI bulk dump, last) */
 	const int n = nb + (app_midi_bank() ? 1 : 0);
@@ -213,7 +212,7 @@ void lib_run(void)
 		} else ui_ask_name("Save bank as", "my bank", save_as);
 	}
 	if (ui_button(607, 496, 212, 140, "Save as", !ok)) ui_ask_name("Save bank as", lb >= 0 ? ui_bank_short(lb) : "my bank", save_as);
-	if (ui_button(608, 496, 234, 140, "New (32 INIT)", 0)) new_bank();
+	if (ui_button(608, 496, 234, 140, "New (32 INIT)", 0)) { if (mod) ui_confirm("Drop the changes?", new_bank); else new_bank(); }
 	if (ui_button(609, 496, 256, 140, "Send USB", !ok)) send_bank_data(data, ch);
 	if (ui_button(610, 496, 288, 140, "Delete", !file)) {
 		static char q[48];

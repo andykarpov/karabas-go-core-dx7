@@ -37,6 +37,7 @@ static void cursor_load(int shape)
 }
 
 void ui_cursor(int shape) { cur_next = shape; }
+void ui_busy(void) { if (cur_shown != CUR_BUSY) { cursor_load(CUR_BUSY); cur_shown = CUR_BUSY; } }
 
 void ui_init(void)
 {
@@ -66,6 +67,7 @@ void ui_frame(const kg_mouse_t *m, int key, int mods)
 
 void ui_frame_end(void)
 {
+	if (press_edge && !ui.act) ui.focus = 0;   /* a click on nothing: the text field lets the keys go */
 	if (release_edge) ui.act = 0;
 	if (ui.act) cur_next = cur_next == CUR_ARROW ? CUR_DRAG : cur_next;
 	if (cur_next != cur_shown) { cursor_load(cur_next); cur_shown = cur_next; }
@@ -223,7 +225,7 @@ int ui_slider(int id, int x, int y, int w, int h, int *v, int lo, int hi, const 
 		if (p > 0) gfx_fill(x + 1, y + 1, p, h - 2, fillc[st]);
 		gfx_vline(x + 1 + p, y + 1, h - 2, edge[st]);
 	}
-	gfx_fill(x + w + 3, y + (h - 12) / 2, 24, 12, (uint8_t)ui.bg);   /* the number after it: up to 4 characters */
+	gfx_fill(x + w + 3, y + (h - 12) / 2, 18, 12, (uint8_t)ui.bg);   /* the number after it: up to 3 characters */
 	gfx_text(x + w + 3, y + (h - 12) / 2, s, fg[st], -1, FONT_S);
 	return *v != old;
 }

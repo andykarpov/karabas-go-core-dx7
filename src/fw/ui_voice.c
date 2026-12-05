@@ -122,7 +122,23 @@ void voice_paint(void)
 	gfx_text(12, 455, "level", C_DIM, -1, FONT_S);
 }
 
-static void sel_op(int o) { if (o && o != selop) { selop = o; ui_want_repaint(); } }
+/* another operator: only the two rows again */
+static void row_paint(int o)
+{
+	gfx_fill(200, 64 + (o - 1) * 24, 436, 24, o == selop ? C_SEL : C_PANEL);
+	ui_forget(410 + (o - 1) * 12, 410 + o * 12);
+}
+static int want_op;
+static void sel_op(int o) { if (o) want_op = o; }   /* done at the start of the next frame */
+static void sel_now(void)
+{
+	const int o = want_op, old = selop;
+	want_op = 0;
+	if (!o || o == old) return;
+	selop = o;
+	row_paint(old);
+	row_paint(o);
+}
 
 static void store(void)
 {
@@ -139,6 +155,7 @@ static void store(void)
 void voice_run(void)
 {
 	const int t = cur_tg;
+	sel_now();
 	/* the TG's voice: taken again when it changed from outside (MIDI, SysEx, a performance, the library) */
 	if (ed_tg != t) { ed_tg = t; memcpy(ed, tgs[t].patch, 156); memcpy(seen, ed, 156); posted = 0; }
 	if (memcmp(seen, tgs[t].patch, 156)) {

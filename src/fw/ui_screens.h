@@ -10,7 +10,8 @@ extern int ui_scr;
 void ui_start(void);
 void ui_run(void);                                   /* a frame: input, then what changed is drawn */
 void ui_bench_input(uint32_t frame, kg_mouse_t *m);  /* the bench: the mouse of frame */
-#define UI_BENCH_END 200
+int ui_bench_key(uint32_t frame);                    /* the bench: a key of frame (0 none) */
+#define UI_BENCH_END 230
 
 void ui_goto(int scr);                               /* another screen (or the same: repainted) */
 void ui_want_repaint(void);                          /* the screen again, whole (at the next frame) */
@@ -25,6 +26,7 @@ void ui_ask_name(const char *title, const char *init, void (*done)(const char *n
 
 void perf_paint(void);
 void perf_run(void);
+void perf_select(int t);                             /* TG t selected (its strip marked) */
 void voice_paint(void);
 void voice_run(void);
 void lib_paint(void);

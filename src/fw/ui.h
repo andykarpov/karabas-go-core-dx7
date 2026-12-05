@@ -41,6 +41,7 @@ void ui_frame_end(void);                                 /* the cursor's shape a
 void ui_repaint(void);                                   /* forget the cache: everything draws again */
 void ui_forget(int from, int to);                        /* ids from .. to - 1 draw again */
 void ui_cursor(int shape);
+void ui_busy(void);                                      /* the busy cursor now (before SD work); the next frame ends it */
 
 /* the cache: 1 = draw it (what it shows changed) */
 int ui_changed(int id, uint32_t key);
