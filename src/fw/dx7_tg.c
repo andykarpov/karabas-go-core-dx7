@@ -19,9 +19,6 @@ void dx7q_commit(void) { DX7E(DX7E_CFREE_OFS) = 0; }
 int dx7q_room(void) { return (int)DX7E(DX7E_CFREE_OFS); }
 #endif
 
-/* the AM pt of depth 0 (no LFO yet): Dexed's (uint32_t)exp((float)0 / 262144 * 0.07 + 12.2) */
-#define PT_DEPTH0 198789u
-
 void dx7_tg_init(dx7_tg_t *t, int tg, int v0, int nv)
 {
 	memset(t, 0, sizeof *t);
@@ -30,13 +27,14 @@ void dx7_tg_init(dx7_tg_t *t, int tg, int v0, int nv)
 	t->bend_range = 2;
 	memcpy(t->patch, dx7_init_voice, 156);
 	for (int i = 0; i < DX7_TG_MAXV; i++) t->note[i] = -1;
+	dx7_ctrl_init(&t->ctrl);
+	dx7_lfo_reset(&t->lfo, t->patch + 137);
 	dx7q_cmd(DX7C_TG(tg, DX7C_PBASE), 0);
-	dx7q_cmd(DX7C_TG(tg, DX7C_LFOP), 0);
-	for (int a = 0; a < 3; a++) dx7q_cmd(DX7C_TG(tg, DX7C_PT1 + a), PT_DEPTH0);
 	dx7q_commit();
 }
 
-void dx7_tg_patch(dx7_tg_t *t, const uint8_t patch[156]) { memcpy(t->patch, patch, 156); }
+/* Dexed: a program change resets the LFO (lfo.reset of the new parameters) */
+void dx7_tg_patch(dx7_tg_t *t, const uint8_t patch[156]) { memcpy(t->patch, patch, 156); dx7_lfo_reset(&t->lfo, t->patch + 137); }
 
 static void key_on(dx7_tg_t *t, int note, int vel)
 {
@@ -48,6 +46,10 @@ static void key_on(dx7_tg_t *t, int note, int vel)
 		for (int i = 0; i < t->nv; i++) if (t->age[i] < oldest) { oldest = t->age[i]; best = i; }
 		t->steals++;
 	}
+	/* Dexed: the LFO restarts (sync, delay) only when no key is down */
+	int any_down = 0;
+	for (int i = 0; i < t->nv; i++) any_down |= t->down[i];
+	if (!any_down) dx7_lfo_keydown(&t->lfo);
 	/* Dexed: no OSC KEY SYNC on a voice that still sounds (no click). Here: only a voice still held is known to
 	   sound; a released one may still ring (its release) - Ф3: the engine reports the voices that sound */
 	const int steal = t->note[best] >= 0;
@@ -70,7 +72,12 @@ static void key_on(dx7_tg_t *t, int note, int vel)
 		dx7q_cmd(DX7C_SLOT(s, DX7C_PITCH), (uint32_t)q->basepitch);
 	}
 	dx7q_cmd(DX7C_VOICE(v, DX7C_VCFG), c.algo | (uint32_t)c.fb_shift << 5 | (uint32_t)t->tg << 10);
-	dx7q_cmd(DX7C_VOICE(v, DX7C_PENV), 0);
+	/* the pitch EG: its first value goes with this tick (dx7_tg_tick, after the MIDI of the tick) */
+	int pr[4], pl[4];
+	for (int k = 0; k < 4; k++) { pr[k] = t->patch[126 + k]; pl[k] = t->patch[130 + k]; }
+	dx7_penv_set(&t->penv[best], pr, pl);
+	dx7q_cmd(DX7C_VOICE(v, DX7C_PENV), (uint32_t)t->penv[best].level);   /* Dexed's start: the level L4 */
+	t->penv_out[best] = t->penv[best].level;
 	dx7q_cmd(DX7C_KEYON(v), (c.sync && !steal) ? 1u : 0u);
 	dx7q_commit();
 	t->note[best] = (int8_t)note;
@@ -83,6 +90,7 @@ static void key_off_voice(dx7_tg_t *t, int i)
 {
 	dx7q_cmd(DX7C_KEYOFF(t->v0 + i), 0);
 	dx7q_commit();
+	dx7_penv_keydown(&t->penv[i], 0);
 	t->note[i] = -1;   /* free for a new note */
 	t->age[i] = ++t->clock;   /* released now */
 	t->down[i] = 0;
@@ -108,6 +116,29 @@ int dx7_tg_active(const dx7_tg_t *t)
 	int n = 0;
 	for (int i = 0; i < t->nv; i++) n += t->down[i] || t->held[i];
 	return n;
+}
+
+/* a tick (Dexed's block, N = 64): the LFO of the TG, then the pitch EG of each voice that has played */
+void dx7_tg_tick(dx7_tg_t *t)
+{
+	const int32_t lv = dx7_lfo_sample(&t->lfo), ld = dx7_lfo_delay(&t->lfo);
+	dx7_tgmod_t m;
+	dx7_mod_tg(&m, t->mod_valid ? &t->mod_out : 0, t->patch, &t->ctrl, lv, ld);
+	int n = 0;
+	if (!t->mod_valid || m.lfop != t->mod_out.lfop) { dx7q_cmd(DX7C_TG(t->tg, DX7C_LFOP), (uint32_t)m.lfop); n++; }
+	for (int a = 0; a < 3; a++)
+		if ((m.used & (2u << a)) && (!t->mod_valid || !(t->mod_out.used & (2u << a)) || m.pt[a] != t->mod_out.pt[a])) {
+			dx7q_cmd(DX7C_TG(t->tg, DX7C_PT1 + a), m.pt[a]);
+			n++;
+		}
+	t->mod_out = m;
+	t->mod_valid = 1;
+	for (int i = 0; i < t->nv; i++) {
+		if (!t->age[i]) continue;   /* never played */
+		const int32_t pe = dx7_penv_sample(&t->penv[i]);
+		if (pe != t->penv_out[i]) { dx7q_cmd(DX7C_VOICE(t->v0 + i, DX7C_PENV), (uint32_t)pe); t->penv_out[i] = pe; n++; }
+	}
+	if (n) dx7q_commit();
 }
 
 /* Dexed's pitch bend: (pb << 11) * range / 12, a logfreq offset */
@@ -138,7 +169,15 @@ void dx7_tg_midi(dx7_tg_t *t, const uint8_t *m, int len)
 				for (int i = 0; i < t->nv; i++) if (t->held[i]) key_off_voice(t, i);
 		} else if (m[1] == 120 || m[1] == 123) {
 			dx7_tg_all_off(t);
+		} else if (m[1] == 1 || m[1] == 2 || m[1] == 4) {
+			if (m[1] == 1) t->ctrl.modwheel_cc = m[2] & 127;
+			if (m[1] == 2) t->ctrl.breath_cc = m[2] & 127;
+			if (m[1] == 4) t->ctrl.foot_cc = m[2] & 127;
+			dx7_ctrl_refresh(&t->ctrl);
 		}
+		break;
+	case 0xD0:
+		if (len >= 2) { t->ctrl.aftertouch_cc = m[1] & 127; dx7_ctrl_refresh(&t->ctrl); }
 		break;
 	case 0xE0:
 		if (len >= 3) { t->bend = ((m[2] & 127) << 7 | (m[1] & 127)) - 8192; bend(t); }

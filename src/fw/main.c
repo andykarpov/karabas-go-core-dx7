@@ -194,7 +194,7 @@ static void midi_byte(uint8_t b)
 	msg[msg_n++] = b;
 	if (msg_n < msg_need) return;
 	if ((msg[0] & 0xF0) == 0xC0) pc_req = (msg[1] & 31) + 1;
-	else if ((msg[0] & 0xF0) != 0xD0) { if ((msg[0] & 0xF0) == 0x90 && msg[2]) nnotes++; dx7_tg_midi(&tg, msg, msg_n); }
+	else { if ((msg[0] & 0xF0) == 0x90 && msg[2]) nnotes++; dx7_tg_midi(&tg, msg, msg_n); }
 	msg_n = 1;   /* running status */
 }
 
@@ -209,6 +209,7 @@ static void tick_tg(void)
 		ev_r++;
 	}
 	for (int b; (b = kg_midi_in()) >= 0; ) midi_byte((uint8_t)b);
+	dx7_tg_tick(&tg);
 }
 
 int main(void)
@@ -230,6 +231,7 @@ int main(void)
 	int mix = 3;
 	DX7E(DX7E_MIX_OFS) = (uint32_t)mix;
 	DX7E(DX7E_CTRL_OFS) = ctrl;
+	dx7_mod_init();
 	dx7_tg_init(&tg, 0, 0, 128);
 	irq_on();
 
