@@ -190,7 +190,7 @@ void app_patch(int t, const uint8_t p[156]) { post_patch(t, p); }
 /* ------------------------------------------------------------------ a TG's settings from the UI: the main loop
    computes the gains / the tune (float: not in the tick) into set_req, the tick takes them whole */
 app_tg_t app_tg[NTG];
-static struct { app_tg_t a; uint32_t g_l, g_r, g_s; int32_t mt; } set_req[NTG];
+static struct { app_tg_t a; uint32_t g_l, g_r, g_s, fk[4]; int fbyp; int32_t mt; } set_req[NTG];
 static volatile int set_pending[NTG];
 static int set_dirty[NTG];
 static dx7_tg_t scratch;   /* dx7_tg_gains / dx7_tg_tune on the values only */
@@ -205,6 +205,7 @@ void app_sync(void)
 		a->off = x->off; a->channel = x->channel; a->lo = x->note_lo; a->hi = x->note_hi; a->shift = x->shift;
 		a->vol = x->vol; a->pan = x->pan; a->send = x->send; a->tune = x->tune; a->br = x->bend_range; a->bs = x->bend_step;
 		a->mono = x->mono; a->porta = x->porta_time; a->gliss = x->porta_gliss;
+		a->cutoff = x->cutoff; a->reso = x->reso;
 		a->m[0] = x->ctrl.wheel; a->m[1] = x->ctrl.foot; a->m[2] = x->ctrl.breath; a->m[3] = x->ctrl.at;
 		set_dirty[t] = 0;
 	}
@@ -216,10 +217,12 @@ void app_frame(void)
 		if (!set_dirty[t] || set_pending[t]) continue;
 		const app_tg_t *a = &app_tg[t];
 		scratch.vol = a->vol; scratch.pan = a->pan; scratch.send = a->send; scratch.tune = a->tune;
+		scratch.cutoff = a->cutoff; scratch.reso = a->reso;
 		dx7_tg_gains(&scratch); dx7_tg_tune(&scratch);
 		set_req[t].a = *a;
 		set_req[t].g_l = scratch.g_l; set_req[t].g_r = scratch.g_r; set_req[t].g_s = scratch.g_s;
 		set_req[t].mt = scratch.master_tune;
+		memcpy(set_req[t].fk, scratch.fk, sizeof scratch.fk); set_req[t].fbyp = scratch.fbyp;
 		set_pending[t] = 1;
 		set_dirty[t] = 0;
 	}
@@ -237,6 +240,8 @@ static int set_take(int t)
 		x->mv = -1;
 	}
 	x->mono = a->mono; x->porta_time = a->porta; x->porta_gliss = a->gliss;
+	x->cutoff = a->cutoff; x->reso = a->reso;
+	memcpy(x->fk, set_req[t].fk, sizeof x->fk); x->fbyp = set_req[t].fbyp;
 	x->off = a->off; x->channel = a->channel; x->note_lo = a->lo; x->note_hi = a->hi; x->shift = a->shift;
 	x->vol = a->vol; x->pan = a->pan; x->send = a->send; x->tune = a->tune;
 	x->bend_range = a->br; x->bend_step = a->bs;
@@ -486,6 +491,7 @@ static void perf_apply(const dx7_perf_t *p)
 		x->bend_step = g->pb_step < 0 ? 0 : g->pb_step > 12 ? 12 : g->pb_step;
 		x->tune = g->detune; x->mono = g->mono != 0; x->mv = -1;
 		x->porta_time = g->porta_time < 0 ? 0 : g->porta_time > 99 ? 99 : g->porta_time; x->porta_gliss = g->porta_gliss != 0;
+		x->cutoff = g->cutoff < 0 ? 0 : g->cutoff > 99 ? 99 : g->cutoff; x->reso = g->resonance < 0 ? 0 : g->resonance > 99 ? 99 : g->resonance;
 		const int rg[4] = { g->mw_range, g->fc_range, g->bc_range, g->at_range };
 		const int tg4[4] = { g->mw_target, g->fc_target, g->bc_target, g->at_target };
 		dx7_fmmod_t *m[4] = { &x->ctrl.wheel, &x->ctrl.foot, &x->ctrl.breath, &x->ctrl.at };
@@ -556,6 +562,7 @@ static int perf_write(const char *path)
 		g->note_lo = x->note_lo; g->note_hi = x->note_hi; g->shift = x->shift;
 		g->pb_range = x->bend_range; g->pb_step = x->bend_step; g->mono = x->mono;
 		g->porta_time = x->porta_time; g->porta_gliss = x->porta_gliss;
+		g->cutoff = x->cutoff; g->resonance = x->reso;
 		const dx7_fmmod_t *m[4] = { &x->ctrl.wheel, &x->ctrl.foot, &x->ctrl.breath, &x->ctrl.at };
 		int *rg[4] = { &g->mw_range, &g->fc_range, &g->bc_range, &g->at_range };
 		int *tg4[4] = { &g->mw_target, &g->fc_target, &g->bc_target, &g->at_target };

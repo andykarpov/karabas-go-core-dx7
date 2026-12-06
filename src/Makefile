@@ -27,7 +27,7 @@ MAP_T_minig ?= 2
 MAP = -logic_opt off -ol high -xe n -xt 3 -register_duplication off -r 4 -global_opt off -mt 2 -detail -ir off -pr b -lc auto -power off
 PAR = -ol high -xe c -mt 3   # the CPU limit of builds: 3 threads
 
-INCLUDES = $(wildcard ../modules/rtl/mcu/*.vh)
+INCLUDES = $(wildcard ../modules/rtl/mcu/*.vh) rtl/dx7_filt_prog.vh
 
 .PHONY: all clean rom $(BOARDS) $(BOARDS:=-xst) $(BOARDS:=-impl) $(BOARDS:=-core) $(BOARDS:=-report)
 

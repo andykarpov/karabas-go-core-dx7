@@ -2,7 +2,8 @@
 // random command tape, bit for bit: every voice's int16 of every pass (the RTL's dbg port), the mix (left, right,
 // reverb send: the TG gains of Ф3) and the play map (Dexed's isPlaying per voice).
 // The tape: note ons of random patches (the firmware's dx7_note_setup), key offs, re-triggers with / without sync,
-// TG pitch base / LFO pitch / AM pt, voice pitch EG, at random sample times; the 48 kHz strobe every 1562 clocks.
+// TG pitch base / LFO pitch / AM pt, voice pitch EG, Ф6-3 the TG filter (MiniDexed's cutoff / resonance, odd values,
+// bypass on / off), at random sample times; the 48 kHz strobe every 1562 clocks.
 // Usage: tb_fm [samples] [seed]   (default 20000, 1)
 #include <cstdio>
 #include <cstdlib>
@@ -14,6 +15,7 @@
 #include "engine/dx7_eng.h"
 #include "../fw/dx7_note.h"
 #include "../fw/dx7_engine.h"
+#include "../fw/dx7_filter.h"
 
 static uint32_t rs = 1;
 static uint32_t rnd() { rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5; return rs; }
@@ -103,7 +105,14 @@ int main(int argc, char **argv) {
 				else cmd(DX7C_TG(rr(8), f), rr(2) ? rnd() & 0x1ffffff : (uint32_t)(rr(20000) - 10000));
 			}
 			else if (ev < 18) cmd(DX7C_VOICE(rr(128), DX7C_PENV), (uint32_t)(rr(2000000) - 1000000));
-			if (ev < 18 || active <= 4) cmd(DX7C_COMMIT, 0);
+			else if (ev < 21) {
+				const int tg = rr(8), co = rr(4) ? rr(99) : 99;
+				uint32_t k[4];
+				const int byp = dx7_filter_coefs(co, rr(100), k);
+				for (int f = 0; f < 4; f++) cmd(DX7C_TF(tg, f), rr(16) ? k[f] : rnd() & 0x3ffff);
+				cmd(DX7C_TF(tg, DX7C_TF_BYP), rr(8) ? byp : !byp);
+			}
+			if (ev < 21 || active <= 4) cmd(DX7C_COMMIT, 0);
 		}
 		// the pass n: the strobe, then wait for its sample
 		while (clk < next_stb) tick();

@@ -50,4 +50,5 @@ src/*.html
 src/sim/dexed_ref/ops_check
 src/sim/dexed_ref/mod_check
 src/sim/dexed_ref/porta_check
+src/sim/dexed_ref/filter_check
 src/sim/dexed_ref/*.o

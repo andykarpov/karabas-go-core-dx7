@@ -35,6 +35,7 @@ void dx7_tg_init(dx7_tg_t *t, int tg, int v0, int nv)
 	memcpy(t->patch, dx7_init_voice, 156);
 	for (int i = 0; i < DX7_TG_MAXV; i++) { t->note[i] = -1; t->pitch[i] = -1; t->prate[i] = -1; }
 	t->last_key = -1; t->mv = -1;
+	t->cutoff = 99; t->reso = 0;
 	porta_init();
 	dx7_ctrl_init(&t->ctrl);
 	dx7_lfo_reset(&t->lfo, t->patch + 137);
@@ -47,6 +48,7 @@ void dx7_tg_init(dx7_tg_t *t, int tg, int v0, int nv)
    volume: the MIDI curve (GM CC 7: 40 log10 (v / 127) dB = (v / 127)^2; MiniDexed's linear one moved little over
    the upper half of a fader); the send 0..99 -> 0..1, after the volume (a TG faded out sends nothing to the reverb) */
 #include <math.h>
+#include "dx7_filter.h"
 void dx7_tg_gains(dx7_tg_t *t)
 {
 	const int pn = t->pan < 0 ? 0 : t->pan > 127 ? 127 : t->pan;
@@ -56,6 +58,7 @@ void dx7_tg_gains(dx7_tg_t *t)
 	t->g_l = (uint32_t)(v * cosf(p) + 0.5f);
 	t->g_r = (uint32_t)(v * sinf(p) + 0.5f);
 	t->g_s = (uint32_t)((t->send < 0 ? 0 : t->send > 99 ? 99 : t->send) * g * 32768.0f / 99.0f + 0.5f);
+	t->fbyp = dx7_filter_coefs(t->cutoff, t->reso, t->fk);
 }
 
 void dx7_tg_mix(dx7_tg_t *t)
@@ -63,6 +66,8 @@ void dx7_tg_mix(dx7_tg_t *t)
 	dx7q_cmd(DX7C_TG(t->tg, DX7C_GL), t->g_l);
 	dx7q_cmd(DX7C_TG(t->tg, DX7C_GR), t->g_r);
 	dx7q_cmd(DX7C_TG(t->tg, DX7C_GS), t->g_s);
+	for (int f = 0; f < 4; f++) dx7q_cmd(DX7C_TF(t->tg, f), t->fk[f]);
+	dx7q_cmd(DX7C_TF(t->tg, DX7C_TF_BYP), (uint32_t)t->fbyp);
 	dx7q_commit();
 }
 

@@ -61,9 +61,9 @@ void perf_paint(void)
 	static const char *const cn[4] = { "wheel", "foot", "breath", "aftertouch" };
 	for (int i = 0; i < 4; i++) gfx_text(12, y0 + 43 + i * 20, cn[i], C_TEXT, -1, FONT_S);
 	gfx_vline(262, y0 + 24, SCR_H - y0 - 32, C_FRAME);
-	gfx_text(270, y0 + 26, "filter: not yet", C_OFF, -1, FONT_S);
+	gfx_text(270, y0 + 26, "filter", C_DIM, -1, FONT_S);
 	static const char *const ny[3] = { "cutoff", "reson", "porta" };
-	for (int i = 0; i < 3; i++) gfx_text(270, y0 + 43 + i * 20, ny[i], i < 2 ? C_OFF : C_TEXT, -1, FONT_S);
+	for (int i = 0; i < 3; i++) gfx_text(270, y0 + 43 + i * 20, ny[i], C_TEXT, -1, FONT_S);
 	/* the reverb, the performance */
 	const int x0 = 402;
 	gfx_fill(x0, y0, 234, SCR_H - y0 - 4, C_BG); gfx_rect(x0, y0, 234, SCR_H - y0 - 4, C_FRAME);
@@ -164,11 +164,10 @@ void perf_run(void)
 	ch |= ui_num(332, 316, y0 + 81, 34, &a->porta, 0, 99, 0, FONT_S, 0);
 	ch |= ui_check(333, 270, y0 + 100, "mono", &a->mono, 0);
 	ch |= ui_check(334, 330, y0 + 100, "gl", &a->gliss, 0);
+	/* Ф6-3: the filter (cutoff 99: off, as MiniDexed) */
+	ch |= ui_num(330, 316, y0 + 41, 34, &a->cutoff, 0, 99, 0, FONT_S, 0);
+	ch |= ui_num(331, 316, y0 + 61, 34, &a->reso, 0, 99, 0, FONT_S, 0);
 	if (ch) app_tg_changed(t);
-	/* not yet: as the performance has them */
-	dx7_perf_tg_t *g = &cur_perf.tg[t];
-	ui_num(330, 316, y0 + 41, 34, &g->cutoff, 0, 99, 0, FONT_S, 1);
-	ui_num(331, 316, y0 + 61, 34, &g->resonance, 0, 99, 0, FONT_S, 1);
 
 	/* the reverb */
 	const int x0 = 402;

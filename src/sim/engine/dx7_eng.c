@@ -11,6 +11,7 @@ void dx7_eng_reset(dx7_eng_t *e)
 	for (int s = 0; s < 6 * DX7_NV; s++) e->env[s].ix = 4;   /* done: level 0, no step */
 	for (int t = 0; t < DX7_NTG; t++) e->gl[t] = e->gr[t] = 32768;
 	e->mix_shift = 3;
+	dx7_filt_init(&e->filt);
 }
 
 int dx7_eng_free(const dx7_eng_t *e) { return DX7_QLEN - e->q_n; }
@@ -56,6 +57,10 @@ static void apply(dx7_eng_t *e, uint32_t a, uint32_t d)
 		case DX7C_GR: e->gr[t] = d & 0x1ffff; break;
 		default: e->gs[t] = d & 0x1ffff; break;
 		}
+	} else if (a >= 0x1840 && a < 0x1880) {
+		int t = (a >> 3) & 7, f = a & 7;
+		if (f < 4) e->filt.k[t][f] = (int32_t)(d << 14) >> 14;   /* 18 bits signed, as the RTL */
+		else if (f == DX7C_TF_BYP) e->filt.bypass[t] = d & 1;
 	} else if (a >= 0x2000 && a < 0x2100) {
 		int v = a & 127;
 		for (int op = 0; op < 6; op++) {
@@ -73,6 +78,8 @@ static void apply(dx7_eng_t *e, uint32_t a, uint32_t d)
 static void peak_take(dx7_eng_t *e, int t, int32_t l, int32_t r)
 {
 	uint32_t a = (uint32_t)(l < 0 ? -l : l), b = (uint32_t)(r < 0 ? -r : r);
+	if (a > 0x1ffffff) a = 0x1ffffff;
+	if (b > 0x1ffffff) b = 0x1ffffff;
 	a = (a > b ? a : b) >> e->mix_shift;
 	if (a > 32767) a = 0xFFFF;
 	if (a > e->peak[t]) e->peak[t] = (uint16_t)a;
@@ -80,10 +87,14 @@ static void peak_take(dx7_eng_t *e, int t, int32_t l, int32_t r)
 
 int16_t dx7_eng_sample(dx7_eng_t *e)
 {
-	int32_t al = 0, ar = 0, as = 0;
+	/* Ф6-3 the mix: the filter of each TG's sum of the last pass, then its gains (dx7_filt.c) */
+	uint32_t g[DX7_NTG][3];
+	for (int t = 0; t < DX7_NTG; t++) { g[t][0] = e->gl[t]; g[t][1] = e->gr[t]; g[t][2] = e->gs[t]; }
+	int64_t acc[3] = { 0, 0, 0 };
+	int32_t to[DX7_NTG][3];
+	dx7_filt_run(&e->filt, e->fx, g, acc, to);
+	for (int t = 0; t < DX7_NTG; t++) { peak_take(e, t, to[t][0], to[t][1]); e->fx[t] = 0; }
 	uint32_t play[4] = { 0, 0, 0, 0 };
-	int32_t rl = 0, rr = 0;   /* the running sum of a TG's voices (they come one after another) */
-	int rt = -1;
 	for (int v = 0; v < DX7_NV; v++) {
 		uint32_t freq[6];
 		uint16_t gain[6];
@@ -103,15 +114,9 @@ int16_t dx7_eng_sample(dx7_eng_t *e)
 		int32_t y = dx7_ops_sample(&e->vs[v], e->algo[v], e->fb_shift[v], freq, gain) >> 4;
 		int16_t s16 = y < -(1 << 24) ? -32768 : y >= (1 << 24) ? 32767 : (int16_t)(y >> 9);
 		e->vout[v] = s16;
-		const int32_t vl = (int32_t)((int64_t)s16 * e->gl[t] >> 15), vr = (int32_t)((int64_t)s16 * e->gr[t] >> 15);
-		al += vl;
-		ar += vr;
-		if (t != rt) { if (rt >= 0) peak_take(e, rt, rl, rr); rt = t; rl = rr = 0; }
-		rl += vl; rr += vr;
-		as += (int32_t)((int64_t)s16 * e->gs[t] >> 15);
+		e->fx[t] += s16;
 	}
-	if (rt >= 0) peak_take(e, rt, rl, rr);
-	al >>= e->mix_shift; ar >>= e->mix_shift; as >>= e->mix_shift;
+	const int64_t al = acc[0] >> e->mix_shift, ar = acc[1] >> e->mix_shift, as = acc[2] >> e->mix_shift;
 	e->out_l = al > 32767 ? 32767 : al < -32768 ? -32768 : (int16_t)al;
 	e->out_r = ar > 32767 ? 32767 : ar < -32768 ? -32768 : (int16_t)ar;
 	e->out_s = as > 32767 ? 32767 : as < -32768 ? -32768 : (int16_t)as;

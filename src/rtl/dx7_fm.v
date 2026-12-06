@@ -16,8 +16,9 @@
              "has contents", feedback, the algorithm 4 / 6 chains (op6 -> op5 (-> op4) with feedback on), alg 32
      S11..S14 the operator kernel (mkiSin: sin log table + gain, exp table, shift), the voice state written at S14,
              op 1's output into the mix (Dexed's per-voice clip to int16)
-     X1..X3  Ф3 the mix: the voice's int16 x the gains of its TG (left, right, reverb send; 17 bits, 32768 = 1),
-             >> 15, summed over the voices; >> mix_shift, clipped to int16
+     X1      Ф6-3 the voice's int16 into its TG's sum (X); during the next pass the TG filter (F, the microprogram
+             of src/tools/mkfilt.py, as src/sim/engine/dx7_filt.c) filters each TG's sum and mixes it with the TG's
+             gains (left, right, reverb send; 17 bits, 32768 = 1); >> mix_shift, clipped to int16 (one sample later)
    Ф3 play: per voice, Dexed's Dx7Note::isPlaying (a carrier = OUT_BUS_ADD in the algorithm table, whose envelope is
    not done (ix < 4) or has L4 > 0), on the state read at S1 (before the step of the pass); a 128-bit shift chain
    over the 6 op segments at S10, copied to play after the last slot.
@@ -110,12 +111,14 @@ wire [1:0] i_m = pass ? M_PASS : cmode;
 reg        cw_cfg = 1'b0;   reg [1:0] cw_f = 2'd0;  reg [9:0] cw_s = 10'd0; reg [31:0] cw_d = 32'd0;
 reg        cw_vc = 1'b0;    reg cw_pe = 1'b0;       reg [6:0] cw_v = 7'd0;
 reg        cw_tg = 1'b0;    reg [2:0] cw_tf = 3'd0; reg [2:0] cw_t = 3'd0;
+reg        cw_tfl = 1'b0;                           // the TG filter's coefficients (DX7C_TF)
+reg        f_go = 1'b0;                             // a pass starts: the filter runs
 reg        cw_sync_op = 1'b0;                       // st_op[i_s] <= 0 (key on with sync)
 reg        cw_sync_v = 1'b0;                        // the voice's feedback <= 0
 
 always @(posedge clk) begin
-	cw_cfg <= 1'b0; cw_vc <= 1'b0; cw_pe <= 1'b0; cw_tg <= 1'b0; cw_sync_op <= 1'b0; cw_sync_v <= 1'b0;
-	smp_wr <= 1'b0;
+	cw_cfg <= 1'b0; cw_vc <= 1'b0; cw_pe <= 1'b0; cw_tg <= 1'b0; cw_tfl <= 1'b0; cw_sync_op <= 1'b0; cw_sync_v <= 1'b0;
+	smp_wr <= 1'b0; f_go <= 1'b0;
 	if (smp_stb) pend <= 1'b1;
 	if (reset) begin
 		pass <= 1'b0; drain <= 5'd0; pend <= 1'b0; cst <= C_IDLE;
@@ -135,6 +138,7 @@ always @(posedge clk) begin
 			pend <= 1'b0;
 			pass <= 1'b1;
 			pslot <= 10'd0;
+			f_go <= 1'b1;                                                   // the filter of the last pass's sums
 		end
 		// the command processor (after a pass)
 		case (cst)
@@ -152,6 +156,8 @@ always @(posedge clk) begin
 				cw_pe <= q_q[33:32] == 2'd1;
 			end else if (q_q[45:38] == 8'h60) begin                             // 0x1800..0x183F
 				cw_tg <= 1'b1; cw_t <= q_q[37:35]; cw_tf <= q_q[34:32]; cw_d <= q_q[31:0];
+			end else if (q_q[45:38] == 8'h61) begin                             // 0x1840..0x187F
+				cw_tfl <= 1'b1; cw_t <= q_q[37:35]; cw_tf <= q_q[34:32]; cw_d <= q_q[31:0];
 			end else if (q_q[45:40] == 6'b100000) begin                         // 0x2000..0x20FF
 				cmode <= q_q[39] ? M_KEYOFF : M_KEYON;
 				csync <= !q_q[39] && q_q[0];
@@ -681,61 +687,188 @@ assign w14_vs = { w_ch, w_h2, w_h1, w_h0, w_y, w_y0, w_out, w_bus2, w_bus1 };
 // the mix: op 1 (slot op 5) of each voice: Dexed's (out >> 4) clipped to +-2^24, >> 9
 wire signed [25:0] m_v = w_out >>> 4;
 wire signed [15:0] m_16 = m_v < -26'sd16777216 ? -16'sd32768 : m_v >= 26'sd16777216 ? 16'sd32767 : m_v[24:9];
-// X1: the voice's int16 and its TG's gains; X2: the products (DSP); X3: the sums (|each| <= 2^17, 128 voices: 26 bits)
-reg         x1_v = 1'b0, x2_v = 1'b0, x1_f = 1'b0, x2_f = 1'b0;
+// X1: the voice's int16 into its TG's sum (|128 voices| < 2^23); the filter's step 0 reads a sum and clears it (the
+// filter runs at the start of a pass, the op 5 slots come at its end: never both in a clock)
+reg         x1_v = 1'b0;
+reg  [2:0]  x1_tg = 3'd0;
 reg  signed [15:0] x1_m = 16'sd0;
-reg  [16:0] x1_gl = 17'd0, x1_gr = 17'd0, x1_gs = 17'd0;
-reg  signed [33:0] x2_l = 34'sd0, x2_r = 34'sd0, x2_s = 34'sd0;
-reg  signed [25:0] acc_l = 26'sd0, acc_r = 26'sd0, acc_s = 26'sd0;
+reg  signed [23:0] f_x [0:7];
+integer xi;
+initial for (xi = 0; xi < 8; xi = xi + 1) f_x[xi] = 24'sd0;
 always @(posedge clk) begin
 	dbg_stb <= 1'b0;
 	x1_v <= w14_we && s14_s[9:7] == 3'd5;
-	x1_f <= s14_s[6:0] == 7'd0;
+	x1_tg <= c14_tg;
 	x1_m <= m_16;
-	x1_gl <= r_gl[c14_tg]; x1_gr <= r_gr[c14_tg]; x1_gs <= r_gs[c14_tg];
 	if (w14_we && s14_s[9:7] == 3'd5) begin dbg_stb <= 1'b1; dbg_v <= s14_s[6:0]; dbg_out <= m_16; end
-	x2_v <= x1_v; x2_f <= x1_f;
-	x2_l <= x1_m * $signed({ 1'b0, x1_gl });
-	x2_r <= x1_m * $signed({ 1'b0, x1_gr });
-	x2_s <= x1_m * $signed({ 1'b0, x1_gs });
-	if (x2_v) begin
-		acc_l <= (x2_f ? 26'sd0 : acc_l) + (x2_l >>> 15);
-		acc_r <= (x2_f ? 26'sd0 : acc_r) + (x2_r >>> 15);
-		acc_s <= (x2_f ? 26'sd0 : acc_s) + (x2_s >>> 15);
+end
+
+// ------------------------------------------------------------------ Ф6-3 the TG filter (src/tools/mkfilt.py)
+// Steps i = 0 .. F_N - 1, each over TG 0..7 (one a clock): a TG's next step is 8 clocks later, longer than the
+// pipeline: F0 issue (two register reads: a step reads at most two of A, B, C, mkfilt.py), F1 the reads, F2 A - B,
+// F3 / F4 the product (DSP), F5 the rounded shift, F6 + C, saturated; written at the end of F6.
+`include "dx7_filt_prog.vh"
+reg  [17:0] f_lpc [0:7], f_r24 [0:7], f_kk [0:7], f_comp [0:7];
+reg  [7:0]  f_byp = 8'hFF;
+reg  signed [17:0] f_h [0:7];
+integer fi;
+initial for (fi = 0; fi < 8; fi = fi + 1) begin f_lpc[fi] = 18'd0; f_r24[fi] = 18'd0; f_kk[fi] = 18'd0; f_comp[fi] = 18'd0; f_h[fi] = 18'sd0; end
+always @(posedge clk) if (cw_tfl) case (cw_tf)
+	3'd0: f_lpc[cw_t] <= cw_d[17:0];
+	3'd1: f_r24[cw_t] <= cw_d[17:0];
+	3'd2: f_kk[cw_t] <= cw_d[17:0];
+	3'd3: f_comp[cw_t] <= cw_d[17:0];
+	3'd4: f_byp[cw_t] <= cw_d[0];
+	default: ;
+endcase
+// the registers: three copies (A, B, C reads), one write
+reg  signed [31:0] f_ra [0:127], f_rb [0:127];   // two copies: the first read (A or C), the second (B or C)
+initial for (fi = 0; fi < 128; fi = fi + 1) begin f_ra[fi] = 32'sd0; f_rb[fi] = 32'sd0; end
+reg         f_run = 1'b0;
+reg  [5:0]  f_i = 6'd0;
+reg  [2:0]  f_t = 3'd0;
+wire [24:0] f_w = f_prog(f_i);   // a 4, b 4, c 4, d 4, k 4, sh 2, cond 1, acc 2
+always @(posedge clk) begin
+	if (reset) f_run <= 1'b0;
+	else if (f_go) begin f_run <= 1'b1; f_i <= 6'd0; f_t <= 3'd0; end
+	else if (f_run) begin
+		f_t <= f_t + 3'd1;
+		if (f_t == 3'd7) begin
+			f_i <= f_i + 6'd1;
+			if (f_i == F_N - 1) f_run <= 1'b0;
+		end
+	end
+end
+// F0 -> F1
+reg         f1_v = 1'b0, f1_xin = 1'b0, f1_az = 1'b0, f1_bz = 1'b0, f1_cz = 1'b0, f1_cb = 1'b0;
+reg  signed [31:0] f1_a = 32'sd0, f1_b = 32'sd0, f1_x = 32'sd0;
+reg  signed [17:0] f1_k = 18'sd0;
+reg  [2:0]  f1_t = 3'd0;
+reg  [3:0]  f1_d = 4'd0;
+reg  [1:0]  f1_sh = 2'd0, f1_acc = 2'd0;
+reg         f1_cond = 1'b0;
+reg  signed [17:0] f_kmux;
+always @(*) case (f_w[8:5])
+	4'd0: f_kmux = F_K1;
+	4'd1: f_kmux = F_K256;
+	4'd2: f_kmux = F_K15;
+	4'd3: f_kmux = F_K045;
+	4'd4: f_kmux = F_KB;
+	4'd5: f_kmux = F_KATAN;
+	4'd6: f_kmux = f_lpc[f_t];
+	4'd7: f_kmux = f_r24[f_t];
+	4'd8: f_kmux = f_kk[f_t];
+	4'd9: f_kmux = f_comp[f_t];
+	4'd10: f_kmux = f_h[f_t];
+	4'd11: f_kmux = { 1'b0, r_gl[f_t] };
+	4'd12: f_kmux = { 1'b0, r_gr[f_t] };
+	default: f_kmux = { 1'b0, r_gs[f_t] };
+endcase
+wire        f0_clr = f_run && f_w[24:21] == 4'd15;   // step 0 reads the sum (XIN)
+always @(posedge clk) begin
+	f1_v <= f_run;
+	f1_a <= f_ra[{ f_t, f_w[24:21] != 4'd0 ? f_w[24:21] : f_w[16:13] }];
+	f1_b <= f_rb[{ f_t, f_w[20:17] != 4'd0 ? f_w[20:17] : f_w[16:13] }];
+	f1_az <= f_w[24:21] == 4'd0; f1_bz <= f_w[20:17] == 4'd0; f1_cz <= f_w[16:13] == 4'd0;
+	f1_cb <= f_w[24:21] != 4'd0;                    // C comes on the second read (A takes the first)
+	f1_xin <= f_w[24:21] == 4'd15;
+	f1_x <= { { 8{ f_x[f_t][23] } }, f_x[f_t] };
+	f1_k <= f_kmux;
+	f1_t <= f_t; f1_d <= f_w[12:9]; f1_sh <= f_w[4:3]; f1_cond <= f_w[2]; f1_acc <= f_w[1:0];
+	if (f0_clr) f_x[f_t] <= 24'sd0;
+	else if (x1_v) f_x[x1_tg] <= f_x[x1_tg] + { { 8{ x1_m[15] } }, x1_m };
+end
+// F1 -> F2: A - B, saturated
+wire signed [32:0] f1_df = (f1_xin ? f1_x : f1_az ? 32'sd0 : f1_a) - (f1_bz ? 32'sd0 : f1_b);
+wire signed [31:0] f1_cv = f1_cz ? 32'sd0 : f1_cb ? f1_b : f1_a;
+reg         f2_v = 1'b0, f2_cond = 1'b0;
+reg  signed [31:0] f2_d = 32'sd0, f2_cv = 32'sd0, f3_cv = 32'sd0, f4_cv = 32'sd0;
+reg  signed [17:0] f2_k = 18'sd0;
+reg  [2:0]  f2_t = 3'd0;
+reg  [3:0]  f2_dd = 4'd0;
+reg  [1:0]  f2_sh = 2'd0, f2_acc = 2'd0;
+// F2 -> F3 -> F4: the product
+reg         f3_v = 1'b0, f4_v = 1'b0, f3_cond = 1'b0, f4_cond = 1'b0;
+reg  signed [49:0] f3_m = 50'sd0, f4_m = 50'sd0;
+reg  [2:0]  f3_t = 3'd0, f4_t = 3'd0;
+reg  [3:0]  f3_dd = 4'd0, f4_dd = 4'd0;
+reg  [1:0]  f3_sh = 2'd0, f4_sh = 2'd0, f3_acc = 2'd0, f4_acc = 2'd0;
+// F4 -> F5: the rounded shift (away from zero at 15 / 17, to nearest at 23, exact at 0): one add, then the shift
+reg  [22:0] f4_rnd;
+always @(*) case (f4_sh)
+	2'd0: f4_rnd = 23'd0;
+	2'd1: f4_rnd = f4_m[49] ? 23'd0 : 23'd32767;
+	2'd2: f4_rnd = f4_m[49] ? 23'd0 : 23'd131071;
+	default: f4_rnd = 23'd4194304;
+endcase
+wire signed [50:0] f4_sum = f4_m + $signed({ 28'd0, f4_rnd });
+reg  signed [50:0] f4_r;
+always @(*) case (f4_sh)
+	2'd0: f4_r = f4_sum;
+	2'd1: f4_r = f4_sum >>> 15;
+	2'd2: f4_r = f4_sum >>> 17;
+	default: f4_r = f4_sum >>> 23;
+endcase
+reg         f5_v = 1'b0, f5_cond = 1'b0;
+reg  signed [35:0] f5_q = 36'sd0;
+reg  signed [31:0] f5_rc = 32'sd0;
+reg  [2:0]  f5_t = 3'd0;
+reg  [3:0]  f5_dd = 4'd0;
+reg  [1:0]  f5_acc = 2'd0;
+// F5 -> F6: + C, saturated
+wire signed [36:0] f5_s = f5_q + f5_rc;
+reg         f6_v = 1'b0;
+reg  signed [31:0] f6_y = 32'sd0;
+reg  [2:0]  f6_t = 3'd0;
+reg  [3:0]  f6_dd = 4'd0;
+wire signed [17:0] f6_h = f6_y[31:14];   // the atan term: s1 >> 14
+// the mix (int16 units: |a TG| < 2^25, 8 TGs)
+reg  signed [28:0] acc_l = 29'sd0, acc_r = 29'sd0, acc_s = 29'sd0;
+reg  [24:0] f_pl [0:7];   // |left| of each TG (its right comes a step later)
+reg         p1_v = 1'b0, p2_v = 1'b0;
+reg  [2:0]  p1_tg = 3'd0, p2_tg = 3'd0;
+reg  [24:0] p1_a = 25'd0;
+reg  [15:0] p2_a = 16'd0;
+wire [35:0] f5_abs = f5_q[35] ? -f5_q : f5_q;
+wire [24:0] f5_a25 = |f5_abs[35:25] ? 25'h1FFFFFF : f5_abs[24:0];
+always @(posedge clk) begin
+	f2_v <= f1_v; f2_cond <= f1_cond; f2_k <= f1_k; f2_t <= f1_t; f2_dd <= f1_d; f2_sh <= f1_sh; f2_acc <= f1_acc;
+	f2_cv <= f1_cv; f3_cv <= f2_cv; f4_cv <= f3_cv;
+	f2_d <= f1_df > 33'sd2147483647 ? 32'sh7FFFFFFF : f1_df < -33'sd2147483648 ? 32'sh80000000 : f1_df[31:0];
+	f3_v <= f2_v; f3_cond <= f2_cond; f3_t <= f2_t; f3_dd <= f2_dd; f3_sh <= f2_sh; f3_acc <= f2_acc;
+	f3_m <= f2_d * f2_k;
+	f4_v <= f3_v; f4_cond <= f3_cond; f4_t <= f3_t; f4_dd <= f3_dd; f4_sh <= f3_sh; f4_acc <= f3_acc;
+	f4_m <= f3_m;
+	f5_v <= f4_v; f5_cond <= f4_cond; f5_t <= f4_t; f5_dd <= f4_dd; f5_acc <= f4_acc;
+	f5_q <= f4_r[35:0];
+	f5_rc <= f4_cv;
+	// F5: a mix step adds; a filter step (its condition: the TG's bypass) goes on
+	f6_v <= f5_v && f5_acc == 2'd0 && f5_dd != 4'd15 && f5_dd != 4'd0 && (!f5_cond || f_byp[f5_t]);
+	f6_t <= f5_t; f6_dd <= f5_dd;
+	f6_y <= f5_s > 37'sd2147483647 ? 32'sh7FFFFFFF : f5_s < -37'sd2147483648 ? 32'sh80000000 : f5_s[31:0];
+	p1_v <= 1'b0;
+	if (f_go) begin acc_l <= 29'sd0; acc_r <= 29'sd0; acc_s <= 29'sd0; end
+	else if (f5_v) case (f5_acc)
+		2'd1: begin acc_l <= acc_l + f5_q[28:0]; f_pl[f5_t] <= f5_a25; end
+		2'd2: begin acc_r <= acc_r + f5_q[28:0]; p1_v <= 1'b1; p1_tg <= f5_t; p1_a <= f5_a25 > f_pl[f5_t] ? f5_a25 : f_pl[f5_t]; end
+		2'd3: acc_s <= acc_s + f5_q[28:0];
+		default: ;
+	endcase
+	// F6: the write
+	if (f6_v) begin
+		if (f6_dd == 4'd14) f_h[f6_t] <= f6_h > 18'sd20480 ? 18'sd20480 : f6_h < -18'sd20480 ? -18'sd20480 : f6_h;
+		else begin f_ra[{ f6_t, f6_dd }] <= f6_y; f_rb[{ f6_t, f6_dd }] <= f6_y; end
 	end
 	if (smp_wr) begin smp_l <= sat16(acc_l >>> mix_shift); smp_r <= sat16(acc_r >>> mix_shift); smp_s <= sat16(acc_s >>> mix_shift); end
 end
 
-// Ф4 the level of each TG (the meters): its voices come one after another in a pass, so one running sum of its
-// left / right; at another TG (and a clock after the pass's last voice: the next voice is a pass later) the sum's
-// max(|l|, |r|) >> mix_shift is compared with its peak (as dx7_eng.c)
-reg  [2:0]  x1_tg = 3'd0, x2_tg = 3'd0, ru_tg = 3'd0, p1_tg = 3'd0, p2_tg = 3'd0;
-reg  signed [25:0] ru_l = 26'sd0, ru_r = 26'sd0;
-reg         p1_v = 1'b0, p2_v = 1'b0, x1_e = 1'b0, x2_e = 1'b0, ru_e = 1'b0, ru_on = 1'b0;
-reg  [24:0] p1_a = 25'd0;
-reg  [15:0] p2_a = 16'd0;
+// Ф4 the level of each TG (the meters): max(|left|, |right|) of its filtered sum >> mix_shift, compared with its peak
+// (as dx7_eng.c)
 reg  [15:0] pk [0:7];
 integer pi;
 initial for (pi = 0; pi < 8; pi = pi + 1) pk[pi] = 16'd0;
-wire [25:0] ab_l = ru_l[25] ? -ru_l : ru_l, ab_r = ru_r[25] ? -ru_r : ru_r;
 wire [24:0] p1_s = p1_a >> mix_shift;
 always @(posedge clk) begin
-	x1_tg <= c14_tg; x2_tg <= x1_tg;
-	x1_e <= s14_s[6:0] == 7'd127; x2_e <= x1_e;
-	p1_v <= 1'b0;
-	ru_e <= x2_v && x2_e;
-	if (ru_e && ru_on) begin   // the pass's last run
-		p1_v <= 1'b1; p1_tg <= ru_tg; p1_a <= ab_l > ab_r ? ab_l[24:0] : ab_r[24:0];
-		ru_on <= 1'b0;
-	end
-	if (x2_v) begin
-		if (!ru_on || x2_tg != ru_tg) begin
-			if (ru_on) begin p1_v <= 1'b1; p1_tg <= ru_tg; p1_a <= ab_l > ab_r ? ab_l[24:0] : ab_r[24:0]; end
-			ru_tg <= x2_tg; ru_l <= x2_l >>> 15; ru_r <= x2_r >>> 15; ru_on <= 1'b1;
-		end else begin
-			ru_l <= ru_l + (x2_l >>> 15); ru_r <= ru_r + (x2_r >>> 15);
-		end
-	end
 	p2_v <= p1_v; p2_tg <= p1_tg; p2_a <= |p1_s[24:15] ? 16'hFFFF : { 1'b0, p1_s[14:0] };
 	if (peak_clr) for (pi = 0; pi < 8; pi = pi + 1) pk[pi] <= 16'd0;
 	else if (p2_v && p2_a > pk[p2_tg]) pk[p2_tg] <= p2_a;
@@ -743,8 +876,8 @@ end
 genvar gi;
 generate for (gi = 0; gi < 8; gi = gi + 1) begin : g_pk assign peak[gi * 16 +: 16] = pk[gi]; end endgenerate
 function [15:0] sat16;
-	input signed [25:0] x;
-	sat16 = (!x[25] && (|x[24:15])) ? 16'h7FFF : (x[25] && !(&x[24:15])) ? 16'h8000 : x[15:0];
+	input signed [28:0] x;
+	sat16 = (!x[28] && (|x[27:15])) ? 16'h7FFF : (x[28] && !(&x[27:15])) ? 16'h8000 : x[15:0];
 endfunction
 
 endmodule

@@ -54,14 +54,18 @@ typedef struct {
 	/* the mono mode: the keys down (the notes received) and the voice that sounds */
 	uint8_t mdown[128], mvel[128];
 	int mv, mnote;                   /* its voice (-1: none yet) and the note it plays */
+	/* Ф6-3 the filter (MiniDexed's FilterCutoff / FilterResonance 0..99; the engine runs it, dx7_filter.c) */
+	int cutoff, reso;
+	uint32_t fk[4];                  /* DX7C_TF_LPC .. COMP (dx7_tg_gains), written by dx7_tg_mix */
+	int fbyp;
 } dx7_tg_t;
 
 void dx7_tg_init(dx7_tg_t *t, int tg, int v0, int nv);
 void dx7_tg_patch(dx7_tg_t *t, const uint8_t patch[156]);   /* takes effect at the next note on */
 void dx7_tg_midi(dx7_tg_t *t, const uint8_t *msg, int len); /* one channel message */
 void dx7_tg_all_off(dx7_tg_t *t);
-void dx7_tg_gains(dx7_tg_t *t);                             /* vol / pan / send -> g_l / g_r / g_s (float: not in the tick) */
-void dx7_tg_mix(dx7_tg_t *t);                               /* writes g_l / g_r / g_s (DX7C_GL / GR / GS) */
+void dx7_tg_gains(dx7_tg_t *t);                             /* vol / pan / send -> g_l / g_r / g_s, cutoff / reso -> fk (float: not in the tick) */
+void dx7_tg_mix(dx7_tg_t *t);                               /* writes g_l / g_r / g_s (DX7C_GL / GR / GS) and the filter (DX7C_TF) */
 void dx7_tg_tune(dx7_tg_t *t);                              /* tune -> master_tune (float: not in the tick) */
 void dx7_tg_pbase(dx7_tg_t *t);                             /* writes PBASE: the bend + master_tune */
 int dx7_tg_takes(const dx7_tg_t *t, const uint8_t *msg);   /* a channel message for this TG (on, its channel) */

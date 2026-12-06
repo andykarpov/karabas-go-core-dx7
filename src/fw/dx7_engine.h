@@ -45,6 +45,14 @@
 #define DX7C_GR       6   /*   the right channel (32768 at reset) */
 #define DX7C_GS       7   /*   the reverb send (0 at reset); per voice (int16 * gain) >> 15, summed, >> mix shift */
 #define DX7_GAIN_1    32768u
+/* Ф6-3 the TG filter (src/tools/mkfilt.py; values: dx7_filter.c from MiniDexed's cutoff / resonance): the engine
+   filters each TG's mono sum before its gains; the output is a sample later than the voices */
+#define DX7C_TF(t, f)        (0x1840u | (uint32_t)(t) << 3 | (f))  /* 0x1840..0x187F */
+#define DX7C_TF_LPC   0   /* g / (1 + g), Q.17 */
+#define DX7C_TF_R24ML 1   /* R24 / (1 + g), Q2.15 */
+#define DX7C_TF_KK    2   /* 1 / (1 + R24 lpc^4), Q.17 */
+#define DX7C_TF_COMP  3   /* 1 + 0.45 R24, Q2.15 */
+#define DX7C_TF_BYP   4   /* bit 0: bypass (cutoff 99; the reset value 1) */
 #define DX7C_KEYON(v)        (0x2000u | (uint32_t)(v))   /* data bit 0: OSC KEY SYNC (phase, gain, feedback to 0) */
 #define DX7C_KEYOFF(v)       (0x2080u | (uint32_t)(v))
 #define DX7C_COMMIT          0x3FFFu
