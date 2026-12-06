@@ -57,8 +57,10 @@ text field Enter / Esc / Backspace.
 
 ## Performances
 
-MiniDexed's `performance.ini` format: `SD2:/performance.ini` is "Default", the others are
-`SD2:/performance/NNNNNN_Name.ini`. A performance keeps the eight TGs (voice data included), their mixer settings
+MiniDexed's `performance.ini` format and banks: a bank is a folder `SD2:/performance/NNN_Name` (MiniDexed's
+`001_Seed`, `002_Greenhouse`, … can be copied as they are), its performances `NNNNNN_Name.ini`; `SD2:/performance.ini`
+is "Default", the first performance of the first bank. Files right in `SD2:/performance` are the bank "performance".
+Load shows the banks and their performances; Save as adds a file at the end of the bank of the loaded performance. A performance keeps the eight TGs (voice data included), their mixer settings
 and the reverb. Portamento (time, glissando) and mono mode work as in MiniDexed. Its settings that the core does not
 have yet (filter cutoff / resonance, compressor) are kept in the file and shown grey.
 

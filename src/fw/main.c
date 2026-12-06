@@ -374,41 +374,98 @@ out:
 	dbg_mod = (DX7E(DX7E_SMP_OFS) - s1) | (s1 - s0) << 16;
 }
 
-/* ------------------------------------------------------------------ performances (MiniDexed's files, dx7_perf.h)
-   1 = SD:/performance.ini ("Default"), the others SD:/performance/NNNNNN_Name.ini (the performance banks of
-   MiniDexed, its folders in performance/, not yet) */
+/* ------------------------------------------------------------------ performances (MiniDexed's files, dx7_perf.h; its
+   performanceconfig.cpp): the banks are the folders SD:/performance/NNN_Name (NNN 001..128, the folder name < 26
+   chars); the first one, 001 or else /performance itself, has SD:/performance.ini ("Default") as its performance 1;
+   the others are <bank>/NNNNNN_Name.ini. The flat /performance (the core before Ф6-2) is a bank too, "performance",
+   when it has files or there is no 001. Save as: at the end of the bank of the loaded one, as MiniDexed. */
 struct app_perf perf[MAXP];
 int np, cur_p = -1;
+struct app_pbank pbank[MAXPB];
+int npb, perf_bank = -1, pdef, cur_pb = -1, cur_pnum;
+char cur_pname[40];
 dx7_perf_t cur_perf;                 /* the last loaded (what the core does not use is saved back as it was) */
 static char ptext[16384];
 
-static void perf_path(int i, char *path, int n)
+static void bank_dir(int b, char *d, int n)
 {
-	if (perf[i].num == 1 && !strcmp(perf[i].name, "Default")) snprintf(path, (size_t)n, "/performance.ini");
-	else snprintf(path, (size_t)n, "/performance/%06d_%s.ini", perf[i].num, perf[i].name);
+	if (b < 0 || b >= npb || !pbank[b].num) snprintf(d, (size_t)n, "/performance");
+	else snprintf(d, (size_t)n, "/performance/%03d_%s", pbank[b].num, pbank[b].name);
 }
 
-static void scan_perfs(void)
+static void perf_file(int b, int num, const char *name, char *path, int n)
 {
-	np = 0;
-	FILE *f = fopen("/performance.ini", "rb");
-	if (f) { fclose(f); perf[np].num = 1; strcpy(perf[np++].name, "Default"); }
+	if (b == pdef && num == 1 && !strcmp(name, "Default")) { snprintf(path, (size_t)n, "/performance.ini"); return; }
+	char d[48];
+	bank_dir(b, d, sizeof d);
+	snprintf(path, (size_t)n, "%s/%06d_%s.ini", d, num, name);
+}
+
+/* NNNNNN_Name.ini: its number (>= min; -1: not one), the name into nm */
+static int perf_entry(const char *n, int min, char *nm)
+{
+	const size_t l = strlen(n);
+	const int num = numbered(n);
+	if (num < min || l < 12 || l - 11 >= sizeof perf[0].name || n[6] != '_' || strcasecmp(n + l - 4, ".ini")) return -1;
+	if (nm) { memcpy(nm, n + 7, l - 11); nm[l - 11] = 0; }
+	return num;
+}
+
+static void scan_pbanks(void)
+{
+	static struct app_pbank f[MAXPB];
+	int nf = 0, flat = 0, has1 = 0;
 	DIR *dp = opendir("/performance");
 	if (dp) {
 		struct dirent *e;
-		while ((e = readdir(dp)) && np < MAXP) {
+		while ((e = readdir(dp))) {
 			const char *n = e->d_name;
 			const size_t l = strlen(n);
-			const int num = numbered(n);
-			if (num < 2 || l < 12 || l - 11 >= sizeof perf[0].name || n[6] != '_' || strcasecmp(n + l - 4, ".ini")) continue;
-			perf[np].num = num;
-			memcpy(perf[np].name, n + 7, l - 11); perf[np].name[l - 11] = 0;
-			np++;
+			if (e->d_type != DT_DIR) { flat |= perf_entry(n, 1, 0) >= 0; continue; }
+			const int k = numbered(n);
+			if (l <= 4 || l >= 26 || n[3] != '_' || k < 1 || k > 128 || nf >= MAXPB - 1) continue;
+			int dup = 0;
+			for (int i = 0; i < nf; i++) dup |= f[i].num == k;   /* MiniDexed: the first one found */
+			if (dup) continue;
+			f[nf].num = k; strcpy(f[nf].name, n + 4); nf++;
+			has1 |= k == 1;
+		}
+		closedir(dp);
+	}
+	for (int i = 1; i < nf; i++)
+		for (int j = i; j > 0 && f[j].num < f[j - 1].num; j--) { struct app_pbank t = f[j]; f[j] = f[j - 1]; f[j - 1] = t; }
+	npb = 0;
+	if (flat || !has1) { pbank[0].num = 0; strcpy(pbank[0].name, "performance"); npb = 1; }
+	for (int i = 0; i < nf; i++) pbank[npb++] = f[i];
+	pdef = 0;
+	for (int b = 0; b < npb; b++) if (pbank[b].num == 1) pdef = b;
+}
+
+void perf_list(int b)
+{
+	np = 0;
+	perf_bank = b;
+	if (b == pdef) {
+		FILE *f = fopen("/performance.ini", "rb");
+		if (f) { fclose(f); perf[np].num = 1; strcpy(perf[np++].name, "Default"); }
+	}
+	char d[48];
+	bank_dir(b, d, sizeof d);
+	DIR *dp = opendir(d);
+	if (dp) {
+		struct dirent *e;
+		while ((e = readdir(dp)) && np < MAXP) {
+			if (e->d_type == DT_DIR) continue;
+			const int num = perf_entry(e->d_name, b == pdef ? 2 : 1, perf[np].name);
+			if (num >= 0) perf[np++].num = num;
 		}
 		closedir(dp);
 	}
 	for (int i = 1; i < np; i++)
 		for (int j = i; j > 0 && perf[j].num < perf[j - 1].num; j--) { __typeof__(perf[0]) t = perf[j]; perf[j] = perf[j - 1]; perf[j - 1] = t; }
+	cur_p = -1;
+	if (b == cur_pb)
+		for (int i = 0; i < np; i++) if (perf[i].num == cur_pnum && !strcmp(perf[i].name, cur_pname)) cur_p = i;
 }
 
 /* the TGs and the reverb from p: the tick stops for it (the main loop writes the queue meanwhile) */
@@ -467,8 +524,8 @@ void app_reverb(void)
 int perf_load(int i)
 {
 	ui_busy();
-	char path[80];
-	perf_path(i, path, sizeof path);
+	char path[96];
+	perf_file(perf_bank, perf[i].num, perf[i].name, path, sizeof path);
 	FILE *f = fopen(path, "rb");
 	if (!f) { snprintf(status, sizeof status, "cannot open %s", path); return -1; }
 	const int n = (int)fread(ptext, 1, sizeof ptext - 1, f);
@@ -478,6 +535,7 @@ int perf_load(int i)
 	const int k = dx7_perf_parse(&cur_perf, ptext);
 	perf_apply(&cur_perf);
 	cur_p = i;
+	cur_pb = perf_bank; cur_pnum = perf[i].num; strcpy(cur_pname, perf[i].name);
 	(void)k;
 	snprintf(status, sizeof status, "loaded %s", perf[i].name);
 	return 0;
@@ -518,15 +576,15 @@ static int perf_write(const char *path)
 
 int perf_save_over(void)
 {
-	if (cur_p < 0) return perf_save_as("DX7x8");
-	char path[80];
-	perf_path(cur_p, path, sizeof path);
+	if (cur_pb < 0) return perf_save_as("DX7x8");
+	char path[96];
+	perf_file(cur_pb, cur_pnum, cur_pname, path, sizeof path);
 	if (perf_write(path)) return -1;
-	snprintf(status, sizeof status, "saved %s", path[1] == 'p' && path[12] == '/' ? path + 13 : path + 1);
+	snprintf(status, sizeof status, "saved %s", strrchr(path, '/') + 1);
 	return 0;
 }
 
-/* a new file (never over one): performance/NNNNNN_Name.ini, NNNNNN = the last + 1 */
+/* a new file (never over one): <bank>/NNNNNN_Name.ini, NNNNNN = the last of the bank + 1; the bank of the loaded one */
 int perf_save_as(const char *name)
 {
 	char nm[40];
@@ -535,15 +593,18 @@ int perf_save_as(const char *name)
 		if (*c >= 32 && *c < 127 && !strchr("/\\:*?\"<>|", *c)) nm[k++] = *c;
 	nm[k] = 0;
 	if (!k) strcpy(nm, "DX7x8");
-	int num = 2;
+	const int b = cur_pb >= 0 && cur_pb < npb ? cur_pb : pdef;
+	perf_list(b);
+	int num = b == pdef ? 2 : 1;
 	for (int i = 0; i < np; i++) if (perf[i].num >= num) num = perf[i].num + 1;
+	if (num > 999999) { snprintf(status, sizeof status, "the bank is full"); return -1; }
 	mkdir("/performance", 0777);
-	char path[80];
-	snprintf(path, sizeof path, "/performance/%06d_%s.ini", num, nm);
+	char path[96];
+	perf_file(b, num, nm, path, sizeof path);
 	if (perf_write(path)) return -1;
-	snprintf(status, sizeof status, "saved %s", path + 13);
-	scan_perfs();
-	for (int i = 0; i < np; i++) if (perf[i].num == num) cur_p = i;
+	snprintf(status, sizeof status, "saved %s", strrchr(path, '/') + 1);
+	cur_pb = b; cur_pnum = num; strcpy(cur_pname, nm);
+	perf_list(b);
 	return 0;
 }
 
@@ -683,7 +744,8 @@ int main(void)
 	tg_ready = 1;
 	for (int t = 0; t < NTG; t++) { sel[t].b = nb ? 0 : -1; select_voice_tg(t); post_ev((uint8_t)t, EV_MIX, 0, 0); }
 	app_sync();
-	scan_perfs();
+	scan_pbanks();
+	perf_list(pdef);
 	if (np && !strcmp(perf[0].name, "Default")) perf_load(0);   /* MiniDexed starts with its performance.ini */
 	ui_start();
 
