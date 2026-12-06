@@ -14,7 +14,7 @@ typedef struct {
 	int bank, voice;          /* BankNumber 0..16383, VoiceNumber 0..31 (the file: 1..32) */
 	int channel;              /* MIDIChannel: 0 off, 1..16, > 16 omni (saved as 255) */
 	int volume, pan, detune;  /* 0..127, 0..127, -99..99 (Dexed's master tune, cents) */
-	int cutoff, resonance;    /* 0..99 (not used: the core has no filter) */
+	int cutoff, resonance;    /* 0..99: the TG filter (Ф6-3) */
 	int note_lo, note_hi, shift;
 	int send;                 /* ReverbSend 0..99 */
 	int pb_range, pb_step;    /* 0..12 */

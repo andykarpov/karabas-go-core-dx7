@@ -32,8 +32,8 @@ Go and Mini builds have not been run on a board yet.
 - **PERFORMANCE**: eight mixer strips, one a tone generator (TG): its voice (click the name: the library; the wheel
   over it: the next voice), MIDI channel (or omni / off), key range, transpose, detune, the key range bar, pan, reverb
   send, volume fader and level meter (the number over it: the keys down). Under the strips: the selected TG's pitch
-  bend and controller settings (mod wheel, foot, breath, aftertouch to pitch / amp / EG bias), portamento time (0 =
-  off), mono, glissando, the reverb, and the performance: Load, Save, Save as.
+  bend and controller settings (mod wheel, foot, breath, aftertouch to pitch / amp / EG bias), the filter (cutoff 99 =
+  off, resonance), portamento time (0 = off), mono, glissando, the reverb, and the performance: Load, Save, Save as.
 - **VOICE**: the voice of the selected TG: the algorithm (click an operator), the six operators (mode, frequency,
   detune, level, velocity, AMS, rate scaling), the selected operator's envelope (drag its points: up and down the
   level, left and right the rate) and keyboard scaling, the LFO and the pitch EG. **Init**, **Store** (into the
@@ -61,13 +61,15 @@ MiniDexed's `performance.ini` format and banks: a bank is a folder `SD2:/perform
 `001_Seed`, `002_Greenhouse`, … can be copied as they are), its performances `NNNNNN_Name.ini`; `SD2:/performance.ini`
 is "Default", the first performance of the first bank. Files right in `SD2:/performance` are the bank "performance".
 Load shows the banks and their performances; Save as adds a file at the end of the bank of the loaded performance. A performance keeps the eight TGs (voice data included), their mixer settings
-and the reverb. Portamento (time, glissando) and mono mode work as in MiniDexed. Its settings that the core does not
-have yet (filter cutoff / resonance, compressor) are kept in the file and shown grey.
+and the reverb. Portamento (time, glissando), mono mode and the filter (cutoff / resonance: MiniDexed's 4-pole low
+pass on each TG, before its pan) work as in MiniDexed. The compressor setting, which the core does not have, is kept in
+the file and shown grey.
 
 ## Sound
 
 48 kHz. The eight TGs are mixed in stereo with their pans; a reverb (Freeverb style, its lines in the SDRAM) on the
-send. The volume follows the MIDI curve ((v / 127)², the middle of a fader is −12 dB), and the reverb send is taken
+send. Each TG has its low pass filter (Synth_Dexed's PluginFx in fixed point, in the engine; cutoff 99 turns it
+off), before its pan and send. The volume follows the MIDI curve ((v / 127)², the middle of a fader is −12 dB), and the reverb send is taken
 after it. The Mini G / Go DAC runs from its own exact 12.288 MHz clock.
 
 ## Keys and OSD

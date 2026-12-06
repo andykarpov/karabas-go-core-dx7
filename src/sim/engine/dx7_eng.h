@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include "dx7_ops.h"
 #include "dx7_egs.h"
+#include "dx7_filt.h"
 
 #define DX7_NV     128
 #define DX7_NTG    8
@@ -27,6 +28,9 @@ typedef struct {
 	int q_head, q_n, q_commits;
 	uint32_t q_lost;                /* pushes into a full queue (dropped) */
 	int mix_shift;
+	/* Ф6-3 the TG filter: the sums of the last pass (filtered in the next: the RTL's filter runs during a pass) */
+	dx7_filt_t filt;
+	int32_t fx[DX7_NTG];
 	/* the last sample: per voice (int16 as Dexed's clip) and the mix */
 	int16_t vout[DX7_NV];
 	int16_t out;                    /* = out_l (the mono of Ф2 with the reset gains) */
