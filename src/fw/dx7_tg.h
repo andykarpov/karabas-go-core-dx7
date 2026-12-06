@@ -20,7 +20,10 @@ typedef struct {
 	int bend, bend_range, bend_step;   /* the pitch wheel (-8192..8191); semitones 0..12; 0 or the step 1..12 */
 	int tune;                     /* detune -99..99 cents (MiniDexed's Detune = Dexed's master tune) */
 	int32_t master_tune;          /* its logfreq offset (dx7_tg_tune), added to the bend (PBASE) */
-	int mono;                     /* MiniDexed's MonoMode: kept, not done yet */
+	/* Ф6: Synth_Dexed's (MiniDexed's) portamento and mono mode (dx7_tg.c) */
+	int mono;                     /* MonoMode: the highest key down sounds, legato on one voice */
+	int porta_time, porta_gliss;  /* PortamentoTime 0..99 (0 = off), PortamentoGlissando 0 / 1 */
+	int last_key;                 /* Synth_Dexed's lastKeyDown: the last key on (transposed), -1 none; glides start there */
 	int sustain;
 	/* per engine voice */
 	int8_t note[DX7_TG_MAXV];     /* -1: free */
@@ -39,6 +42,18 @@ typedef struct {
 	int32_t penv_out[DX7_TG_MAXV];   /* the last PENV written */
 	dx7_tgmod_t mod_out;             /* the last LFOP / PT written */
 	int mod_valid;
+	/* Ф6, at the end (the tick's fields above stay together) */
+	/* the portamento of each voice (Dx7Note's porta_curpitch_ / basepitch_ / porta_rateindex_ / porta_gliss_): the
+	   pitch of block k is pdst -+ max(0, |pc0 - pdst| - k * rate), Synth_Dexed's step by step clamped glide */
+	int32_t pc0[DX7_TG_MAXV][6], pdst[DX7_TG_MAXV][6], pout[DX7_TG_MAXV][6];   /* the start, the note, the PITCH written */
+	int32_t pk[DX7_TG_MAXV], pkmax[DX7_TG_MAXV];   /* the block whose pitch the next tick writes; the last of the glide */
+	int8_t prate[DX7_TG_MAXV];       /* the rate index 0..99, -1: no glide */
+	int prr;                         /* where the next tick's portamento starts (the writes have a budget) */
+	int pany;                        /* some voice may glide (0: the tick skips the portamento) */
+	uint8_t pgl[DX7_TG_MAXV], pfix[DX7_TG_MAXV], pnew[DX7_TG_MAXV];   /* glissando; fixed operators (bits); keyed on in this tick */
+	/* the mono mode: the keys down (the notes received) and the voice that sounds */
+	uint8_t mdown[128], mvel[128];
+	int mv, mnote;                   /* its voice (-1: none yet) and the note it plays */
 } dx7_tg_t;
 
 void dx7_tg_init(dx7_tg_t *t, int tg, int v0, int nv);
@@ -52,6 +67,9 @@ void dx7_tg_pbase(dx7_tg_t *t);                             /* writes PBASE: the
 int dx7_tg_takes(const dx7_tg_t *t, const uint8_t *msg);   /* a channel message for this TG (on, its channel) */
 int dx7_tg_active(const dx7_tg_t *t);                       /* keys down or held by the sustain pedal */
 void dx7_tg_tick(dx7_tg_t *t);                              /* once a tick (64 samples), after the MIDI of the tick */
+/* the PITCH writes of the portamento left for this tick, all the TGs (the caller sets it before their ticks): a voice
+   that finds none keeps its glide's time, its pitch catches up at a later tick */
+extern int dx7_porta_budget;
 /* room in the engine queue for one more MIDI message (the worst: all notes off = a KEYOFF per voice); the caller
    leaves the rest of the MIDI in its ring for the next tick (the queue drains every sample) */
 int dx7_tg_room(const dx7_tg_t *t);

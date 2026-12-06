@@ -9,7 +9,7 @@ dexed_ref: $(SRCS) stub/debugger/MemoryLogger.h stub/libMTSClient.h stub/Tunings
 	nice -n 19 $(CXX) $(CXXFLAGS) -o $@ $(SRCS)
 
 clean:
-	rm -f ops_check mod_check *.o
+	rm -f ops_check mod_check porta_check *.o
 	rm -f dexed_ref_n1
 	rm -f dexed_ref
 
@@ -39,6 +39,10 @@ ops_check: $(N1)/stamp ops_check.cpp mki_tu.cpp $(ENG)/dx7_ops.c $(ENG)/dx7_ops.
 	nice -n 19 $(CC) -O2 -std=c99 -Wall -c -o eng_model.o $(ENG)/dx7_eng.c
 	nice -n 19 $(CXX) -O2 -std=c++17 -Dprivate=public -Istub -I$(N1) -I$(N1)/msfa -w -o $@ ops_check.cpp mki_tu.cpp ops_model.o egs_model.o freq_model.o note_fw.o eng_model.o \
 	  $(addprefix $(N1)/msfa/,dx7note.cc env.cc exp2.cc fm_core.cc fm_op_kernel.cc freqlut.cc lfo.cc pitchenv.cc sin.cc porta.cpp)
+
+# porta_check: the firmware's portamento (src/fw/dx7_tg.c) against Synth_Dexed's per block glide, bit for bit
+porta_check: porta_check.c ../../fw/dx7_tg.c ../../fw/dx7_tg.h ../../fw/dx7_note.c ../../fw/dx7_mod.c
+	nice -n 19 $(CC) -O2 -std=gnu99 -Wall -Wno-unused-function -I../../fw -o $@ porta_check.c ../../fw/dx7_tg.c ../../fw/dx7_note.c ../../fw/dx7_mod.c -lm
 
 # mod_check: the firmware's modulation (src/fw/dx7_mod.c) against Dexed N = 64 (the stock tree), bit for bit
 mod_check: mod_check.cpp mki_tu.cpp ../../fw/dx7_mod.c ../../fw/dx7_mod.h ../../fw/dx7_mod_tab.h

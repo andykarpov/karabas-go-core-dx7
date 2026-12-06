@@ -32,8 +32,8 @@ Go and Mini builds have not been run on a board yet.
 - **PERFORMANCE**: eight mixer strips, one a tone generator (TG): its voice (click the name: the library; the wheel
   over it: the next voice), MIDI channel (or omni / off), key range, transpose, detune, the key range bar, pan, reverb
   send, volume fader and level meter (the number over it: the keys down). Under the strips: the selected TG's pitch
-  bend and controller settings (mod wheel, foot, breath, aftertouch to pitch / amp / EG bias), the reverb, and the
-  performance: Load, Save, Save as.
+  bend and controller settings (mod wheel, foot, breath, aftertouch to pitch / amp / EG bias), portamento time (0 =
+  off), mono, glissando, the reverb, and the performance: Load, Save, Save as.
 - **VOICE**: the voice of the selected TG: the algorithm (click an operator), the six operators (mode, frequency,
   detune, level, velocity, AMS, rate scaling), the selected operator's envelope (drag its points: up and down the
   level, left and right the rate) and keyboard scaling, the LFO and the pitch EG. **Init**, **Store** (into the
@@ -59,8 +59,8 @@ text field Enter / Esc / Backspace.
 
 MiniDexed's `performance.ini` format: `SD2:/performance.ini` is "Default", the others are
 `SD2:/performance/NNNNNN_Name.ini`. A performance keeps the eight TGs (voice data included), their mixer settings
-and the reverb. MiniDexed's settings that the core does not have yet (filter cutoff / resonance, portamento, mono,
-compressor) are kept in the file and shown grey.
+and the reverb. Portamento (time, glissando) and mono mode work as in MiniDexed. Its settings that the core does not
+have yet (filter cutoff / resonance, compressor) are kept in the file and shown grey.
 
 ## Sound
 
