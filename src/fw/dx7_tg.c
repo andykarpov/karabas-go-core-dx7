@@ -40,16 +40,18 @@ void dx7_tg_init(dx7_tg_t *t, int tg, int v0, int nv)
 }
 
 /* pan: constant power, scaled so that the centre is 1 (the Ф2 level): L = sqrt2 cos(p pi / 2), R = sqrt2 sin;
-   volume linear (MiniDexed: gain = volume / 127); the send 0..99 -> 0..1 */
+   volume: the MIDI curve (GM CC 7: 40 log10 (v / 127) dB = (v / 127)^2; MiniDexed's linear one moved little over
+   the upper half of a fader); the send 0..99 -> 0..1, after the volume (a TG faded out sends nothing to the reverb) */
 #include <math.h>
 void dx7_tg_gains(dx7_tg_t *t)
 {
 	const int pn = t->pan < 0 ? 0 : t->pan > 127 ? 127 : t->pan;
 	const float p = (pn <= 64 ? pn / 128.0f : 0.5f + (pn - 64) / 126.0f) * 1.5707963f;   /* 64: exactly the centre */
-	const float v = (t->vol < 0 ? 0 : t->vol > 127 ? 127 : t->vol) / 127.0f * 32768.0f * 1.4142136f;
+	const float lv = (t->vol < 0 ? 0 : t->vol > 127 ? 127 : t->vol) / 127.0f, g = lv * lv;
+	const float v = g * 32768.0f * 1.4142136f;
 	t->g_l = (uint32_t)(v * cosf(p) + 0.5f);
 	t->g_r = (uint32_t)(v * sinf(p) + 0.5f);
-	t->g_s = (uint32_t)((t->send < 0 ? 0 : t->send > 99 ? 99 : t->send) * 32768 / 99);
+	t->g_s = (uint32_t)((t->send < 0 ? 0 : t->send > 99 ? 99 : t->send) * g * 32768.0f / 99.0f + 0.5f);
 }
 
 void dx7_tg_mix(dx7_tg_t *t)

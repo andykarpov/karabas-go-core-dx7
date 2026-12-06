@@ -32,7 +32,9 @@ typedef struct {
 	int16_t out;                    /* = out_l (the mono of Ф2 with the reset gains) */
 	int16_t out_l, out_r, out_s;    /* the left, right, reverb send */
 	uint32_t play[4];               /* voices playing in the last pass (bit v & 31 of word v >> 5) */
+	uint16_t peak[DX7_NTG];         /* the level of each TG since dx7_eng_peak_clear (dx7_fm.v) */
 } dx7_eng_t;
+static inline void dx7_eng_peak_clear(dx7_eng_t *e) { for (int t = 0; t < DX7_NTG; t++) e->peak[t] = 0; }
 
 void dx7_eng_reset(dx7_eng_t *e);
 void dx7_eng_push(dx7_eng_t *e, uint32_t addr, uint32_t data);   /* addr DX7C_COMMIT = the marker */

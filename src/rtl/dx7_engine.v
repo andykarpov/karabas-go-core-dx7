@@ -18,6 +18,7 @@
      0x1034 W RVB: bit 0 the reverb on; R: blocks the reverb did not finish in time (dx7_reverb.v)
      0x1038 W RVP: bits 14..0 the combs' feedback, 30..16 their damp1 (Q15) / 0x103C W RVW: the wet gain (Q15, 16 bits)
      0x1040..0x104C R PLAY: voices 32 w .. 32 w + 31 playing (Ф3; Dexed's isPlaying)
+     0x1050..0x105C R PEAK: TG 2 w in bits 15..0, 2 w + 1 in 31..16: its level's peak (dx7_fm.v); W 0x1050: from now
    Ф3: the mix is stereo (gains per TG, DX7C_GL / GR / GS); the send sum (smp_s) goes to the reverb (dx7_reverb.v:
    its lines in the SDRAM, the port below), whose wet output is added to the mix (64 samples later).
    The tick: every TICK strobes while run (counted from the write of CTRL that starts it) the interrupt rises; ACK
@@ -57,6 +58,7 @@ wire w_mix  = cpu_we & cpu_adr[12] & (cpu_adr[11:2] == 10'd11);
 wire w_rvb  = cpu_we & cpu_adr[12] & (cpu_adr[11:2] == 10'd13);
 wire w_rvp  = cpu_we & cpu_adr[12] & (cpu_adr[11:2] == 10'd14);
 wire w_rvw  = cpu_we & cpu_adr[12] & (cpu_adr[11:2] == 10'd15);
+wire w_pclr = cpu_we & cpu_adr[12] & (cpu_adr[11:2] == 10'd20);
 
 // the FM engine (Ф2)
 reg  [2:0]  mix_shift = 3'd3;
@@ -64,14 +66,14 @@ wire [9:0]  q_free;
 wire [15:0] q_lost, fm_late;
 wire signed [15:0] fm_l, fm_r;
 wire signed [15:0] fm_s;
-wire [127:0] fm_play;
+wire [127:0] fm_play, fm_peak;
 wire        fm_wr;
 reg         fm_wr_d = 1'b0;
 dx7_fm fm (
 	.clk(clk), .reset(reset),
 	.cadr_we(w_cadr), .cdat_we(w_cdat), .commit_we(w_cmt), .cpu_dat(cpu_dat),
 	.q_free(q_free), .q_lost(q_lost), .mix_shift(mix_shift),
-	.smp_stb(smp_stb), .smp_l(fm_l), .smp_r(fm_r), .smp_s(fm_s), .play(fm_play), .smp_wr(fm_wr), .late(fm_late),
+	.smp_stb(smp_stb), .smp_l(fm_l), .smp_r(fm_r), .smp_s(fm_s), .play(fm_play), .peak(fm_peak), .peak_clr(w_pclr), .smp_wr(fm_wr), .late(fm_late),
 	.dbg_stb(), .dbg_v(), .dbg_out()
 );
 
@@ -114,6 +116,10 @@ always @(*)
 	5'd17: cpu_q = fm_play[63:32];
 	5'd18: cpu_q = fm_play[95:64];
 	5'd19: cpu_q = fm_play[127:96];
+	5'd20: cpu_q = fm_peak[31:0];
+	5'd21: cpu_q = fm_peak[63:32];
+	5'd22: cpu_q = fm_peak[95:64];
+	5'd23: cpu_q = fm_peak[127:96];
 	default: cpu_q = 32'd0;
 	endcase
 

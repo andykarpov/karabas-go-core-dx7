@@ -42,6 +42,8 @@ module dx7_fm (
 	output reg  signed [15:0] smp_r = 16'sd0,
 	output reg  signed [15:0] smp_s = 16'sd0,   // the reverb send
 	output reg  [127:0] play = 128'd0,          // bit v: voice v playing (the last pass)
+	output wire [127:0] peak,                    // TG t at 16 t: the peak of its |left| / |right| (after the gains, >> mix_shift)
+	input  wire        peak_clr,                 // since this pulse
 	output reg         smp_wr = 1'b0, // one clock with a new smp
 	output reg  [15:0] late = 16'd0,
 	// the voices of each pass (the testbench)
@@ -703,6 +705,43 @@ always @(posedge clk) begin
 	end
 	if (smp_wr) begin smp_l <= sat16(acc_l >>> mix_shift); smp_r <= sat16(acc_r >>> mix_shift); smp_s <= sat16(acc_s >>> mix_shift); end
 end
+
+// Ф4 the level of each TG (the meters): its voices come one after another in a pass, so one running sum of its
+// left / right; at another TG (and a clock after the pass's last voice: the next voice is a pass later) the sum's
+// max(|l|, |r|) >> mix_shift is compared with its peak (as dx7_eng.c)
+reg  [2:0]  x1_tg = 3'd0, x2_tg = 3'd0, ru_tg = 3'd0, p1_tg = 3'd0, p2_tg = 3'd0;
+reg  signed [25:0] ru_l = 26'sd0, ru_r = 26'sd0;
+reg         p1_v = 1'b0, p2_v = 1'b0, x1_e = 1'b0, x2_e = 1'b0, ru_e = 1'b0, ru_on = 1'b0;
+reg  [24:0] p1_a = 25'd0;
+reg  [15:0] p2_a = 16'd0;
+reg  [15:0] pk [0:7];
+integer pi;
+initial for (pi = 0; pi < 8; pi = pi + 1) pk[pi] = 16'd0;
+wire [25:0] ab_l = ru_l[25] ? -ru_l : ru_l, ab_r = ru_r[25] ? -ru_r : ru_r;
+wire [24:0] p1_s = p1_a >> mix_shift;
+always @(posedge clk) begin
+	x1_tg <= c14_tg; x2_tg <= x1_tg;
+	x1_e <= s14_s[6:0] == 7'd127; x2_e <= x1_e;
+	p1_v <= 1'b0;
+	ru_e <= x2_v && x2_e;
+	if (ru_e && ru_on) begin   // the pass's last run
+		p1_v <= 1'b1; p1_tg <= ru_tg; p1_a <= ab_l > ab_r ? ab_l[24:0] : ab_r[24:0];
+		ru_on <= 1'b0;
+	end
+	if (x2_v) begin
+		if (!ru_on || x2_tg != ru_tg) begin
+			if (ru_on) begin p1_v <= 1'b1; p1_tg <= ru_tg; p1_a <= ab_l > ab_r ? ab_l[24:0] : ab_r[24:0]; end
+			ru_tg <= x2_tg; ru_l <= x2_l >>> 15; ru_r <= x2_r >>> 15; ru_on <= 1'b1;
+		end else begin
+			ru_l <= ru_l + (x2_l >>> 15); ru_r <= ru_r + (x2_r >>> 15);
+		end
+	end
+	p2_v <= p1_v; p2_tg <= p1_tg; p2_a <= |p1_s[24:15] ? 16'hFFFF : { 1'b0, p1_s[14:0] };
+	if (peak_clr) for (pi = 0; pi < 8; pi = pi + 1) pk[pi] <= 16'd0;
+	else if (p2_v && p2_a > pk[p2_tg]) pk[p2_tg] <= p2_a;
+end
+genvar gi;
+generate for (gi = 0; gi < 8; gi = gi + 1) begin : g_pk assign peak[gi * 16 +: 16] = pk[gi]; end endgenerate
 function [15:0] sat16;
 	input signed [25:0] x;
 	sat16 = (!x[25] && (|x[24:15])) ? 16'h7FFF : (x[25] && !(&x[24:15])) ? 16'h8000 : x[15:0];

@@ -9,7 +9,7 @@ OPT     ?= -O2
 CC      := $(CROSS)gcc -march=$(ARCH) -mabi=ilp32 -mstrict-align   # VexRiscv traps on misaligned accesses
 CFLAGS  := $(OPT) -g -Wall -Wno-unused-function -DKG_RV32 -Icompat_rv32 -Ifatfs -I. -ffunction-sections -fdata-sections
 LDFLAGS := -nostartfiles -Wl,--gc-sections -T link.ld -Wl,-Map,$(BUILD)/rv32/dx7.map
-SRC     := main.c dx7_perf.c dx7_tg.c dx7_note.c dx7_mod.c gfx.c kg_rv32.c kg_board.c kg_trap.c syscalls.c kg_fs.c kg_sd.c kg_diskio.c fatfs/ff.c fatfs/ffunicode.c
+SRC     := main.c ui.c ui_main.c ui_perf.c ui_voice.c ui_algo.c ui_lib.c dx7_perf.c dx7_tg.c dx7_note.c dx7_mod.c gfx.c kg_rv32.c kg_board.c kg_trap.c syscalls.c kg_fs.c kg_sd.c kg_diskio.c fatfs/ff.c fatfs/ffunicode.c
 OD      := $(BUILD)/rv32/obj
 OBJ     := $(addprefix $(OD)/,$(SRC:.c=.o))
 

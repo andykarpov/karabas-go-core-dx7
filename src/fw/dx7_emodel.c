@@ -48,6 +48,8 @@ uint32_t dx7e_read(uint32_t o)
     case DX7E_RVB_OFS: return 0;   /* the model is never late */
     case DX7E_PLAY_OFS: case DX7E_PLAY_OFS + 4: case DX7E_PLAY_OFS + 8: case DX7E_PLAY_OFS + 12:
         return eng_up ? eng.play[(o - DX7E_PLAY_OFS) >> 2] : 0;
+    case DX7E_PEAK_OFS: case DX7E_PEAK_OFS + 4: case DX7E_PEAK_OFS + 8: case DX7E_PEAK_OFS + 12:
+        return eng_up ? eng.peak[(o - DX7E_PEAK_OFS) >> 1] | (uint32_t)eng.peak[((o - DX7E_PEAK_OFS) >> 1) + 1] << 16 : 0;
     }
     return 0;
 }
@@ -71,6 +73,7 @@ void dx7e_write(uint32_t o, uint32_t v)
     case DX7E_RVB_OFS: rv_en = v & 1; dx7_reverb_set(rv_en, rv_fb, rv_damp1, rv_wet); break;
     case DX7E_RVP_OFS: rv_fb = v & 0x7fff; rv_damp1 = (v >> 16) & 0x7fff; dx7_reverb_set(rv_en, rv_fb, rv_damp1, rv_wet); break;
     case DX7E_RVW_OFS: rv_wet = v & 0xffff; dx7_reverb_set(rv_en, rv_fb, rv_damp1, rv_wet); break;
+    case DX7E_PEAK_OFS: if (eng_up) dx7_eng_peak_clear(&eng); break;
     case DX7E_MIX_OFS: if (!eng_up) { dx7_eng_reset(&eng); eng_up = 1; } eng.mix_shift = v & 7; break;
     }
 }

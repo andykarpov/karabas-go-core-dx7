@@ -1,7 +1,7 @@
 {
     "id": "dx7",
     "name": "DX7 x8",
-    "build": "26120508",
+    "build": "26120601",
     "visible": true,
     "type": "osd",
     "order": 32,
@@ -25,7 +25,7 @@
         },
         "minig": {
             "link": 2,
-            "build": "26120508",
+            "build": "26120601",
             "bitstream": "karabas_minig.bin"
         }
     },

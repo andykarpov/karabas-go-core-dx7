@@ -28,6 +28,20 @@ void gfx_rect(int x, int y, int w, int h, uint8_t c)
     gfx_hline(x, y, w, c); gfx_hline(x, y + h - 1, w, c);
     gfx_vline(x, y, h, c); gfx_vline(x + w - 1, y, h, c);
 }
+void gfx_line(int x0, int y0, int x1, int y1, uint8_t c)
+{
+    const int dx = x1 > x0 ? x1 - x0 : x0 - x1, dy = -(y1 > y0 ? y1 - y0 : y0 - y1);
+    const int sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    int e = dx + dy;
+    for (;;)
+    {
+        if (x0 >= 0 && x0 < SCR_W && y0 >= 0 && y0 < SCR_H) px(x0, y0, c);
+        if (x0 == x1 && y0 == y1) break;
+        const int e2 = 2 * e;
+        if (e2 >= dy) { e += dy; x0 += sx; }
+        if (e2 <= dx) { e += dx; y0 += sy; }
+    }
+}
 int gfx_font_h(int font) { return font == FONT_S ? FONT_TER12_H : FONT_TER16_H; }
 int gfx_text(int x, int y, const char *s, uint8_t fg, int bg, int font)
 {
