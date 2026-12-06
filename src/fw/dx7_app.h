@@ -25,6 +25,7 @@ extern char status[64];
 typedef struct {
 	int off, channel;            /* channel -1 omni, 0..15 */
 	int lo, hi, shift, vol, pan, send, tune, br, bs;
+	int mono, porta, gliss;      /* Ф6: MonoMode, PortamentoTime 0..99, PortamentoGlissando */
 	dx7_fmmod_t m[4];            /* wheel, foot, breath, aftertouch */
 } app_tg_t;
 extern app_tg_t app_tg[NTG];

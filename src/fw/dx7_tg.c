@@ -22,6 +22,8 @@ int dx7q_room(void) { return (int)DX7E(DX7E_CFREE_OFS); }
 void dx7q_play_map(uint32_t map[4]) { for (int w = 0; w < 4; w++) map[w] = DX7E(DX7E_PLAY_OFS + 4u * (uint32_t)w); }
 #endif
 
+static void porta_init(void);
+
 void dx7_tg_init(dx7_tg_t *t, int tg, int v0, int nv)
 {
 	memset(t, 0, sizeof *t);
@@ -31,7 +33,9 @@ void dx7_tg_init(dx7_tg_t *t, int tg, int v0, int nv)
 	t->note_lo = 0; t->note_hi = 127;
 	t->vol = 127; t->pan = 64; t->send = 0;
 	memcpy(t->patch, dx7_init_voice, 156);
-	for (int i = 0; i < DX7_TG_MAXV; i++) { t->note[i] = -1; t->pitch[i] = -1; }
+	for (int i = 0; i < DX7_TG_MAXV; i++) { t->note[i] = -1; t->pitch[i] = -1; t->prate[i] = -1; }
+	t->last_key = -1; t->mv = -1;
+	porta_init();
 	dx7_ctrl_init(&t->ctrl);
 	dx7_lfo_reset(&t->lfo, t->patch + 137);
 	dx7q_cmd(DX7C_TG(tg, DX7C_PBASE), 0);
@@ -98,6 +102,121 @@ static int playing(const dx7_tg_t *t, const uint32_t map[4], int i)
 	return (t->age[i] && t->kon_tick[i] == t->ticks) || ((map[v >> 5] >> (v & 31)) & 1);
 }
 
+/* ------------------------------------------------------------------ the portamento
+   Synth_Dexed (codeberg dcoredump/Synth_Dexed a02b5c0, the one of MiniDexed 8e3fa30; GPL-3) porta.cpp and dx7note.cpp:
+   a note on starts every operator at the pitch of the previous key on (lastKeyDown) when the time is not 0; each block
+   (N = 64: our tick) sounds porta_curpitch_ (glissando: rounded down to a semitone) and moves it by rates[time] toward
+   basepitch_; fixed frequency operators do not glide. */
+static int32_t porta_rate[100];
+static int porta_ready;
+static void porta_init(void)
+{
+	if (porta_ready) return;
+	porta_ready = 1;
+	for (int i = 0; i < 100; i++) {
+		const int32_t step = (1 << 24) / 12;
+		const double sps = 350.0 * pow(2.0, -0.062 * i);   /* semitones a second */
+		const double spp = sps / 48000.0 * 64;              /* a block */
+		porta_rate[i] = (int32_t)(0.5f + step * spp);
+	}
+}
+
+static int32_t round2semi(int32_t f) { const int32_t base = 50857777, step = (1 << 24) / 12; return f - (f - base) % step; }
+
+int dx7_porta_budget = 1 << 30;
+
+/* porta_curpitch_ of operator op of voice i at block k */
+static int32_t porta_cur(const dx7_tg_t *t, int i, int op, int32_t k)
+{
+	const int32_t c0 = t->pc0[i][op], d = t->pdst[i][op];
+	if (t->prate[i] < 0 || c0 == d) return d;
+	const int32_t gone = k * porta_rate[t->prate[i]];
+	return c0 > d ? (c0 - d > gone ? c0 - gone : d) : (d - c0 > gone ? c0 + gone : d);
+}
+
+/* the PITCH of operator op of voice i at block k (Dx7Note::compute) */
+static int32_t porta_pitch(const dx7_tg_t *t, int i, int op, int32_t k)
+{
+	const int32_t c = porta_cur(t, i, op, k), d = t->pdst[i][op];
+	if (((t->pfix[i] >> op) & 1) || c == d) return d;
+	return t->pgl[i] ? round2semi(c) : c;
+}
+
+/* Dx7Note::init's pitches: to the note mn, from src (the previous key, -1 none; -2: from where the voice is now,
+   the mono mode's way back to a key still down) when the portamento is on */
+static void porta_setup(dx7_tg_t *t, int i, const dx7_notecfg_t *c, int mn, int src)
+{
+	const int porta = t->porta_time > 0 && src != -1 ? (t->porta_time > 99 ? 99 : t->porta_time) : -1;
+	int32_t now[6];
+	for (int op = 0; op < 6; op++) now[op] = porta_cur(t, i, op, t->pk[i]);   /* not rounded */
+	t->prate[i] = (int8_t)porta;
+	t->pgl[i] = t->porta_gliss != 0;
+	t->pfix[i] = 0;
+	t->pnew[i] = 1;
+	t->pk[i] = 0;
+	int32_t far = 0;
+	for (int op = 0; op < 6; op++) {
+		const uint8_t *o = t->patch + op * 21;
+		const int32_t d = c->op[op].basepitch;
+		t->pdst[i][op] = d;
+		t->pc0[i][op] = porta < 0 || src == mn ? d : src == -2 ? now[op] : dx7_osc_freq(src, o[17], o[18], o[19], o[20]);
+		if (o[17]) t->pfix[i] |= (uint8_t)(1 << op);
+		const int32_t dist = t->pc0[i][op] > d ? t->pc0[i][op] - d : d - t->pc0[i][op];
+		if (dist > far) far = dist;
+	}
+	t->pkmax[i] = porta < 0 ? 0 : (far + porta_rate[porta] - 1) / porta_rate[porta];
+	if (!t->pkmax[i]) t->prate[i] = -1;   /* nothing to glide */
+	else t->pany = 1;
+}
+
+/* the note number the engine plays: the transpose of the voice (24 = none) and the TG's shift */
+static int key_pitch(const dx7_tg_t *t, int note)
+{
+	const int mn = note + (int)t->patch[144] - 24 + t->shift;
+	return mn < 0 ? 0 : mn > 127 ? 127 : mn;
+}
+
+/* a note on voice i: the whole voice and KEYON (sync: OSC KEY SYNC), or only its pitch (legato: the mono mode,
+   Synth_Dexed's transferState: the envelopes and the phases go on; the pitch EG starts again, as a new Dx7Note's) */
+static int voice_on(dx7_tg_t *t, int i, int note, int vel, int keyon, int sync, int src)
+{
+	const int v = t->v0 + i, mn = key_pitch(t, note);
+	dx7_notecfg_t c;
+	dx7_note_setup(&c, t->patch, mn, vel);
+	if (dx7q_room() < 40) return 0;   /* the queue is full (it should not be): this note is dropped */
+	porta_setup(t, i, &c, mn, src);
+	for (int op = 0; op < 6; op++) {
+		const dx7_opcfg_t *q = &c.op[op];
+		int s = op * 128 + v;
+		if (keyon) {
+			uint32_t r = 0, l = 0;
+			for (int k = 0; k < 4; k++) { r |= (uint32_t)q->rates[k] << (7 * k); l |= (uint32_t)q->levels[k] << (7 * k); }
+			dx7q_cmd(DX7C_SLOT(s, DX7C_RATES), r);
+			dx7q_cmd(DX7C_SLOT(s, DX7C_LEVELS), l);
+			dx7q_cmd(DX7C_SLOT(s, DX7C_MISC), q->outlevel | (uint32_t)q->rate_scaling << 13 | (uint32_t)q->ams << 18
+			         | (uint32_t)q->mode << 20 | (uint32_t)((c.opswitch >> op) & 1) << 21);
+		}
+		t->pout[i][op] = porta_pitch(t, i, op, 0);
+		dx7q_cmd(DX7C_SLOT(s, DX7C_PITCH), (uint32_t)t->pout[i][op]);
+	}
+	if (keyon) dx7q_cmd(DX7C_VOICE(v, DX7C_VCFG), c.algo | (uint32_t)c.fb_shift << 5 | (uint32_t)t->tg << 10);
+	/* the pitch EG: its first value goes with this tick (dx7_tg_tick, after the MIDI of the tick) */
+	int pr[4], pl[4];
+	for (int k = 0; k < 4; k++) { pr[k] = t->patch[126 + k]; pl[k] = t->patch[130 + k]; }
+	dx7_penv_set(&t->penv[i], pr, pl);
+	dx7q_cmd(DX7C_VOICE(v, DX7C_PENV), (uint32_t)t->penv[i].level);   /* Dexed's start: the level L4 */
+	t->penv_out[i] = t->penv[i].level;
+	if (keyon) dx7q_cmd(DX7C_KEYON(v), sync && c.sync ? 1u : 0u);
+	dx7q_commit();
+	t->note[i] = (int8_t)note;
+	t->pitch[i] = (int8_t)note;
+	t->down[i] = 1;
+	t->held[i] = 0;
+	if (keyon) { t->age[i] = ++t->clock; t->kon_tick[i] = t->ticks; }
+	t->seq[i] = ++t->seqn;
+	return 1;
+}
+
 static void key_on(dx7_tg_t *t, int note, int vel)
 {
 	/* Dexed's keydown: the best score, from the voice after the last one taken */
@@ -116,40 +235,29 @@ static void key_on(dx7_tg_t *t, int note, int vel)
 	/* Dexed: no OSC KEY SYNC on a voice that still plays (no click) */
 	const int steal = playing(t, map, best);
 	if (steal) t->steals++;
-	int v = t->v0 + best;
-	int mn = note + (int)t->patch[144] - 24 + t->shift;   /* the transpose of the voice (24 = none), the TG's shift */
-	if (mn < 0) mn = 0;
-	if (mn > 127) mn = 127;
-	dx7_notecfg_t c;
-	dx7_note_setup(&c, t->patch, mn, vel);
-	if (dx7q_room() < 40) return;   /* the queue is full (it should not be): this note is dropped */
-	for (int op = 0; op < 6; op++) {
-		const dx7_opcfg_t *q = &c.op[op];
-		int s = op * 128 + v;
-		uint32_t r = 0, l = 0;
-		for (int k = 0; k < 4; k++) { r |= (uint32_t)q->rates[k] << (7 * k); l |= (uint32_t)q->levels[k] << (7 * k); }
-		dx7q_cmd(DX7C_SLOT(s, DX7C_RATES), r);
-		dx7q_cmd(DX7C_SLOT(s, DX7C_LEVELS), l);
-		dx7q_cmd(DX7C_SLOT(s, DX7C_MISC), q->outlevel | (uint32_t)q->rate_scaling << 13 | (uint32_t)q->ams << 18
-		         | (uint32_t)q->mode << 20 | (uint32_t)((c.opswitch >> op) & 1) << 21);
-		dx7q_cmd(DX7C_SLOT(s, DX7C_PITCH), (uint32_t)q->basepitch);
+	const int src = t->last_key;
+	t->last_key = key_pitch(t, note);
+	if (voice_on(t, best, note, vel, 1, !steal, src)) t->mv = best;
+}
+
+/* the mono mode (Synth_Dexed's keydown / keyup with monoMode): one voice; the highest key down sounds. A key above
+   the one that sounds: legato to it; below: nothing (until the keys above it are up); after all the keys were up:
+   the voice keyed on again without OSC KEY SYNC (transferSignal). lastKeyDown changes on every key on. */
+static void mono_on(dx7_tg_t *t, int note, int vel)
+{
+	t->mdown[note] = 1; t->mvel[note] = (uint8_t)vel;
+	const int i = t->mv;
+	if (i < 0) { key_on(t, note, vel); t->mnote = note; return; }
+	const int src = t->last_key;
+	t->last_key = key_pitch(t, note);
+	if (t->down[i] && t->note[i] >= 0) {
+		if (note > t->mnote && voice_on(t, i, note, vel, 0, 0, src)) t->mnote = note;
+		return;
 	}
-	dx7q_cmd(DX7C_VOICE(v, DX7C_VCFG), c.algo | (uint32_t)c.fb_shift << 5 | (uint32_t)t->tg << 10);
-	/* the pitch EG: its first value goes with this tick (dx7_tg_tick, after the MIDI of the tick) */
-	int pr[4], pl[4];
-	for (int k = 0; k < 4; k++) { pr[k] = t->patch[126 + k]; pl[k] = t->patch[130 + k]; }
-	dx7_penv_set(&t->penv[best], pr, pl);
-	dx7q_cmd(DX7C_VOICE(v, DX7C_PENV), (uint32_t)t->penv[best].level);   /* Dexed's start: the level L4 */
-	t->penv_out[best] = t->penv[best].level;
-	dx7q_cmd(DX7C_KEYON(v), (c.sync && !steal) ? 1u : 0u);
-	dx7q_commit();
-	t->note[best] = (int8_t)note;
-	t->pitch[best] = (int8_t)note;
-	t->down[best] = 1;
-	t->held[best] = 0;
-	t->age[best] = ++t->clock;
-	t->seq[best] = ++t->seqn;
-	t->kon_tick[best] = t->ticks;
+	int any_down = 0;
+	for (int k = 0; k < t->nv; k++) any_down |= t->down[k];
+	if (!any_down) dx7_lfo_keydown(&t->lfo);
+	if (voice_on(t, i, note, vel, 1, 0, src)) t->mnote = note;
 }
 
 static void key_off_voice(dx7_tg_t *t, int i)
@@ -172,9 +280,22 @@ static void key_off(dx7_tg_t *t, int note)
 		}
 }
 
+/* the key that sounds up: the highest key still down takes the voice (legato, from the pitch it leaves) */
+static void mono_off(dx7_tg_t *t, int note)
+{
+	t->mdown[note] = 0;
+	const int i = t->mv;
+	if (i < 0 || note != t->mnote || !t->down[i]) return;
+	int h = -1;
+	for (int n = 127; n >= 0 && h < 0; n--) if (t->mdown[n]) h = n;
+	if (h >= 0 && voice_on(t, i, h, t->mvel[h], 0, 0, -2)) { t->mnote = h; return; }
+	key_off(t, note);
+}
+
 void dx7_tg_all_off(dx7_tg_t *t)
 {
 	for (int i = 0; i < t->nv; i++) if (t->note[i] >= 0) key_off_voice(t, i);
+	memset(t->mdown, 0, sizeof t->mdown);
 }
 
 int dx7_tg_active(const dx7_tg_t *t)
@@ -210,6 +331,34 @@ void dx7_tg_tick(dx7_tg_t *t)
 		const int32_t pe = dx7_penv_sample(&t->penv[i]);
 		if (pe != t->penv_out[i] && n < room) { dx7q_cmd(DX7C_VOICE(t->v0 + i, DX7C_PENV), (uint32_t)pe); t->penv_out[i] = pe; n++; }
 	}
+	/* the portamento: the pitch of this block, then the step (the step goes on when the queue is full: the glide keeps
+	   its time, the pitch catches up); a voice keyed on in this tick has its first pitch already */
+	const int r0 = t->prr;
+	t->prr = r0 + 1 == t->nv ? 0 : r0 + 1;
+	int any = 0;
+	for (int k = 0, i = r0; t->pany && k < t->nv; k++, i = i + 1 == t->nv ? 0 : i + 1) {
+		if (t->prate[i] < 0) continue;
+		any = 1;
+		if (t->pnew[i]) { t->pnew[i] = 0; t->pk[i] = 1; continue; }
+		const int32_t b = t->pk[i];
+		if (dx7_porta_budget >= 6 && n + 6 <= room) {
+			int32_t *out = t->pout[i];
+			unsigned left = 0;
+			for (int op = 0; op < 6; op++) {
+				const int32_t p = porta_pitch(t, i, op, b);
+				if (p != out[op]) {
+					dx7q_cmd(DX7C_SLOT(op * 128 + t->v0 + i, DX7C_PITCH), (uint32_t)p);
+					out[op] = p;
+					n++;
+					dx7_porta_budget--;
+				}
+				left |= (unsigned)(p != t->pdst[i][op]);
+			}
+			if (!left) { t->prate[i] = -1; continue; }   /* there and written: no more glide */
+		}
+		if (b < t->pkmax[i]) t->pk[i] = b + 1;
+	}
+	t->pany = any;
 	if (n) dx7q_commit();
 }
 
@@ -240,13 +389,13 @@ void dx7_tg_midi(dx7_tg_t *t, const uint8_t *m, int len)
 	case 0x90:
 		if (len >= 3 && m[2]) {
 			const int n = m[1] & 127;
-			if (n >= t->note_lo && n <= t->note_hi) key_on(t, n, m[2] & 127);
+			if (n >= t->note_lo && n <= t->note_hi) { if (t->mono) mono_on(t, n, m[2] & 127); else key_on(t, n, m[2] & 127); }
 			break;
 		}
 		/* velocity 0: off */
 		/* fall through */
 	case 0x80:
-		if (len >= 2) key_off(t, m[1] & 127);
+		if (len >= 2) { if (t->mono) mono_off(t, m[1] & 127); else key_off(t, m[1] & 127); }
 		break;
 	case 0xB0:
 		if (len < 3) break;

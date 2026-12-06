@@ -204,6 +204,7 @@ void app_sync(void)
 		app_tg_t *a = &app_tg[t];
 		a->off = x->off; a->channel = x->channel; a->lo = x->note_lo; a->hi = x->note_hi; a->shift = x->shift;
 		a->vol = x->vol; a->pan = x->pan; a->send = x->send; a->tune = x->tune; a->br = x->bend_range; a->bs = x->bend_step;
+		a->mono = x->mono; a->porta = x->porta_time; a->gliss = x->porta_gliss;
 		a->m[0] = x->ctrl.wheel; a->m[1] = x->ctrl.foot; a->m[2] = x->ctrl.breath; a->m[3] = x->ctrl.at;
 		set_dirty[t] = 0;
 	}
@@ -229,10 +230,13 @@ static int set_take(int t)
 {
 	dx7_tg_t *x = &tgs[t];
 	const app_tg_t *a = &set_req[t].a;
-	if (a->off != x->off || a->channel != x->channel || a->lo != x->note_lo || a->hi != x->note_hi || a->shift != x->shift) {
+	if (a->off != x->off || a->channel != x->channel || a->lo != x->note_lo || a->hi != x->note_hi || a->shift != x->shift
+	    || a->mono != x->mono) {
 		if (dx7q_room() < 48) return 0;
-		dx7_tg_all_off(x);   /* the keys down would not find their notes */
+		dx7_tg_all_off(x);   /* the keys down would not find their notes (the mono mode: Synth_Dexed's notesOff too) */
+		x->mv = -1;
 	}
+	x->mono = a->mono; x->porta_time = a->porta; x->porta_gliss = a->gliss;
 	x->off = a->off; x->channel = a->channel; x->note_lo = a->lo; x->note_hi = a->hi; x->shift = a->shift;
 	x->vol = a->vol; x->pan = a->pan; x->send = a->send; x->tune = a->tune;
 	x->bend_range = a->br; x->bend_step = a->bs;
@@ -327,6 +331,9 @@ static int midi_byte(uint8_t b)   /* 1: a channel message in msg[0..msg_n) for t
 	return 1;
 }
 
+#ifndef PORTA_BUDGET
+#define PORTA_BUDGET 64   /* PITCH writes a tick (~10 voices): ISS, 8 TGs x 8 notes gliding at time 99 + 64 note ons in one tick = 64 samples */
+#endif
 static ev_t disp;                  /* the message being given to the TGs, from TG disp_t on */
 static volatile int disp_t = NTG;
 static int disp_n;
@@ -359,7 +366,11 @@ static void tick_tg(void)
 	}
 out:
 	const uint32_t s1 = DX7E(DX7E_SMP_OFS);
-	for (int t = 0; t < NTG; t++) dx7_tg_tick(&tgs[t]);
+	/* the portamento's PITCH writes have a budget (the worst: 128 voices gliding); the TG that starts turns */
+	static int t0;
+	dx7_porta_budget = PORTA_BUDGET;
+	for (int k = 0; k < NTG; k++) dx7_tg_tick(&tgs[(t0 + k) & (NTG - 1)]);
+	t0 = (t0 + 1) & (NTG - 1);
 	dbg_mod = (DX7E(DX7E_SMP_OFS) - s1) | (s1 - s0) << 16;
 }
 
@@ -416,7 +427,8 @@ static void perf_apply(const dx7_perf_t *p)
 		x->note_lo = g->note_lo; x->note_hi = g->note_hi; x->shift = g->shift;
 		x->bend_range = g->pb_range < 0 ? 0 : g->pb_range > 12 ? 12 : g->pb_range;
 		x->bend_step = g->pb_step < 0 ? 0 : g->pb_step > 12 ? 12 : g->pb_step;
-		x->tune = g->detune; x->mono = g->mono;
+		x->tune = g->detune; x->mono = g->mono != 0; x->mv = -1;
+		x->porta_time = g->porta_time < 0 ? 0 : g->porta_time > 99 ? 99 : g->porta_time; x->porta_gliss = g->porta_gliss != 0;
 		const int rg[4] = { g->mw_range, g->fc_range, g->bc_range, g->at_range };
 		const int tg4[4] = { g->mw_target, g->fc_target, g->bc_target, g->at_target };
 		dx7_fmmod_t *m[4] = { &x->ctrl.wheel, &x->ctrl.foot, &x->ctrl.breath, &x->ctrl.at };
@@ -485,6 +497,7 @@ static int perf_write(const char *path)
 		g->volume = x->vol; g->pan = x->pan; g->detune = x->tune; g->send = x->send;
 		g->note_lo = x->note_lo; g->note_hi = x->note_hi; g->shift = x->shift;
 		g->pb_range = x->bend_range; g->pb_step = x->bend_step; g->mono = x->mono;
+		g->porta_time = x->porta_time; g->porta_gliss = x->porta_gliss;
 		const dx7_fmmod_t *m[4] = { &x->ctrl.wheel, &x->ctrl.foot, &x->ctrl.breath, &x->ctrl.at };
 		int *rg[4] = { &g->mw_range, &g->fc_range, &g->bc_range, &g->at_range };
 		int *tg4[4] = { &g->mw_target, &g->fc_target, &g->bc_target, &g->at_target };
