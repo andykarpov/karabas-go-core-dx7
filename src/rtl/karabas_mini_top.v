@@ -134,12 +134,6 @@ wire midi_thru;
 assign MIDI_TX = midi_thru ? midi_tx : 1'b1;
 // the SAM2695 synth: out of reset with MIDI thru, its clock 75 MHz x 29 / 177 = 12.288 MHz
 assign MIDI_RESET_N = midi_thru;
-wire midi_clk_fx, midi_clk;
-DCM_CLKGEN #(.CLKIN_PERIOD(13.333), .CLKFX_MULTIPLY(29), .CLKFX_DIVIDE(177), .CLKFXDV_DIVIDE(2))
-	dcm_midi (.CLKIN(clk_sys), .RST(1'b0), .FREEZEDCM(1'b0), .PROGCLK(1'b0), .PROGDATA(1'b0), .PROGEN(1'b0),
-	.CLKFX(midi_clk_fx), .CLKFX180(), .CLKFXDV(), .LOCKED(), .PROGDONE(), .STATUS());
-BUFG bufg_midi_clk (.I(midi_clk_fx), .O(midi_clk));
-ODDR2 oddr_midi_clk (.Q(MIDI_CLK), .C0(midi_clk), .C1(~midi_clk), .CE(1'b1), .D0(1'b1), .D1(1'b0), .R(1'b0), .S(1'b0));
 
 // FLASH_CS_N (T3) is the SDRAM /CS of Mini G2 (rev G: tied low on the board): always selected
 assign FLASH_CS_N = 1'b0;
@@ -175,6 +169,13 @@ wire clk_pix = pll_clk[2];
 wire clk_hdmi = pll_clk[3];
 wire clk_hdmi_n = pll_clk[4];
 wire clk_8 = pll_clk[5];
+// the SAM2695 clock (MIDI thru above)
+wire midi_clk_fx, midi_clk;
+DCM_CLKGEN #(.CLKIN_PERIOD(13.333), .CLKFX_MULTIPLY(29), .CLKFX_DIVIDE(177), .CLKFXDV_DIVIDE(2))
+	dcm_midi (.CLKIN(clk_sys), .RST(1'b0), .FREEZEDCM(1'b0), .PROGCLK(1'b0), .PROGDATA(1'b0), .PROGEN(1'b0),
+	.CLKFX(midi_clk_fx), .CLKFX180(), .CLKFXDV(), .LOCKED(), .PROGDONE(), .STATUS());
+BUFG bufg_midi_clk (.I(midi_clk_fx), .O(midi_clk));
+ODDR2 oddr_midi_clk (.Q(MIDI_CLK), .C0(midi_clk), .C1(~midi_clk), .CE(1'b1), .D0(1'b1), .D1(1'b0), .R(1'b0), .S(1'b0));
 
 (* KEEP = "TRUE" *) wire areset_async = ~pll_locked;
 wire areset, areset_pix;

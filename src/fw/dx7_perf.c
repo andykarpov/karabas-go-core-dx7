@@ -80,6 +80,9 @@ static int take(dx7_perf_t *p, const char *k, int kl, const char *v, int vl)
 			g->voice_data[n++] = (uint8_t)(a * 16 + b);
 			j += 2;
 		}
+		/* the last byte (Dexed: the operators on) is not MiniDexed's: Synth_Dexed takes 155 bytes, the rest is junk in
+		   its files (00, 55, D5 ...): all six operators on, as there */
+		g->voice_data[155] = 0x3F;
 		g->has_voice = n == 156;
 		return 1;
 	}

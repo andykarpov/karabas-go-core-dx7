@@ -22,7 +22,7 @@ JSON = core.json
 
 # map / par options (cost table 2 by default, the rule of all the cores)
 MAP_T_go ?= 2
-MAP_T_mini ?= 2
+MAP_T_mini ?= 3   # 2 placed the MCU link badly (PAR stuck, -1.4 ns), 3 meets timing
 MAP_T_minig ?= 2
 MAP = -logic_opt off -ol high -xe n -xt 3 -register_duplication off -r 4 -global_opt off -mt 2 -detail -ir off -pr b -lc auto -power off
 PAR = -ol high -xe c -mt 3   # the CPU limit of builds: 3 threads
