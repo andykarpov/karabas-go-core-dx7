@@ -10,6 +10,7 @@ __pycache__/
 src/sim/obj_*
 src/roms/
 src/*.kg
+!src/dx7.kg
 src/xst/
 src/_ngo/
 src/_xmsgs/
