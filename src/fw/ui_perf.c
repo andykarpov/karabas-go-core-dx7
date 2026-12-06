@@ -180,13 +180,15 @@ void perf_run(void)
 	rc |= ui_slider(344, x0 + 74, y0 + 62, 120, 14, &cur_perf.rv_level, 0, 99, 0, 0, 0);
 	if (rc) app_reverb();
 	/* the performance */
-	if (pname_p != cur_p) { pname_p = cur_p; snprintf(pname, sizeof pname, "%s", cur_p >= 0 ? perf[cur_p].name : "DX7x8"); }
+	/* the name of the loaded one (its bank and number: the key) */
+	const int pkey = cur_pb < 0 ? -1 : cur_pb << 20 | cur_pnum;
+	if (pname_p != pkey) { pname_p = pkey; snprintf(pname, sizeof pname, "%s", cur_pb >= 0 ? cur_pname : "DX7x8"); }
 	const int y = SCR_H - 4 - 26;
 	ui_edit(350, x0 + 40, y - 28, 186, pname, 33);
-	if (ui_button(351, x0 + 8, y, 64, "Load", !np)) ui_dialog(DLG_LOAD_PERF);
+	if (ui_button(351, x0 + 8, y, 64, "Load", !npb)) ui_dialog(DLG_LOAD_PERF);
 	if (ui_button(352, x0 + 78, y, 64, "Save", 0)) {
 		/* a new name in the field: a new file, as Save as */
-		if (cur_p < 0 || strcmp(pname, perf[cur_p].name)) perf_save_as(pname); else perf_save_over();
+		if (cur_pb < 0 || strcmp(pname, cur_pname)) perf_save_as(pname); else perf_save_over();
 		pname_p = -2;
 	}
 	if (ui_button(353, x0 + 148, y, 78, "Save as", 0)) ui_ask_name("Save as", pname, save_as_done);

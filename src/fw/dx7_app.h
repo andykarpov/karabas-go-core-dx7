@@ -16,8 +16,15 @@ extern int cur_tg;                               /* the TG the screens show */
 extern int nb;                                   /* the banks found */
 extern char bdir[16], bname[MAXB][64];           /* their folder and file names (in bdir) */
 extern int bnum[MAXB];                           /* MiniDexed's numbers (-1: /dx7) */
-extern struct app_perf { int num; char name[40]; } perf[MAXP];
-extern int np, cur_p;
+extern struct app_perf { int num; char name[40]; } perf[MAXP];   /* the performances of the bank perf_bank */
+extern int np, cur_p;                            /* cur_p: the loaded one in perf[] (-1: another bank or none) */
+/* Ф6-2: MiniDexed's performance banks, the folders SD:/performance/NNN_Name; num 0: the flat /performance */
+#define MAXPB 64
+extern struct app_pbank { int num; char name[24]; } pbank[MAXPB];
+extern int npb, perf_bank, pdef;                 /* the banks; the one in perf[]; the one with SD:/performance.ini */
+extern int cur_pb, cur_pnum;                     /* the loaded performance: its bank (-1: none), number, name */
+extern char cur_pname[40];
+void perf_list(int b);                           /* perf[] = the performances of bank b */
 extern dx7_perf_t cur_perf;                      /* the performance loaded (its reverb and what the core keeps) */
 extern char status[64];
 

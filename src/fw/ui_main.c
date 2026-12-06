@@ -49,23 +49,26 @@ static void topbar_run(void)
 	if (ui_tabs(10, 72, 4, tab_names, 3, &s)) ui_goto(s);
 	ui.bg = C_BG;
 	char b[64];
-	if (cur_p >= 0) snprintf(b, sizeof b, "%03d %s", perf[cur_p].num, perf[cur_p].name); else strcpy(b, "-");
-	ui_rtext(20, 480, 4, 152, b, C_TEXT, FONT_N);
+	/* the loaded performance: its bank (not the flat /performance), its number and name */
+	if (cur_pb < 0) strcpy(b, "-");
+	else if (pbank[cur_pb].num) snprintf(b, sizeof b, "%s / %03d %s", pbank[cur_pb].name, cur_pnum, cur_pname);
+	else snprintf(b, sizeof b, "%03d %s", cur_pnum, cur_pname);
+	ui_rtext(20, 464, 4, 168, b, C_TEXT, FONT_N);
 	const uint32_t now = (uint32_t)kg_time_us();
 	const unsigned mb = app_midi_bytes();
 	if (mb != midi_seen) { midi_seen = mb; midi_on_until = now + 150000; }
-	ui_dot(22, 440, 10, (int32_t)(midi_on_until - now) > 0);
-	ui_text(23, 450, 7, 24, "MIDI", C_DIM, FONT_S);
+	ui_dot(22, 426, 10, (int32_t)(midi_on_until - now) > 0);
+	ui_text(23, 436, 7, 24, "MIDI", C_DIM, FONT_S);
 	/* the status: a few seconds after it changed */
 	if (strcmp(status, status_shown)) { strcpy(status_shown, status); status_until = now + 4000000; }
-	ui_text(21, 326, 7, 108, (int32_t)(status_until - now) > 0 ? status_shown : "", C_DIM, FONT_S);
+	ui_text(21, 326, 7, 96, (int32_t)(status_until - now) > 0 ? status_shown : "", C_DIM, FONT_S);
 }
 
 /* ------------------------------------------------------------------ the dialogs */
 static void (*confirm_yes)(void);
 static void (*name_done)(const char *);
 static char dlg_text[64], dlg_title[40], dlg_name[40];
-static int dl_sel, dl_first;
+static int dl_sel, dl_first, dl_bank, dl_bfirst;
 
 void ui_dialog(int kind) { dlg = kind; dlg_paint = 1; ui.modal = kind != DLG_NONE; ui.focus = 0; if (!kind) repaint = 1; }
 void ui_confirm(const char *text, void (*yes)(void)) { snprintf(dlg_text, sizeof dlg_text, "%s", text); confirm_yes = yes; ui_dialog(DLG_CONFIRM); }
@@ -93,6 +96,23 @@ static const char *perf_item(int i)
 	return s;
 }
 
+static const char *pbank_item(int i)
+{
+	static char s[32];
+	if (!pbank[i].num) return "performance";
+	snprintf(s, sizeof s, "%03d %s", pbank[i].num, pbank[i].name);
+	return s;
+}
+
+/* the Load dialog shows bank b: its performances, the loaded one selected */
+static void dl_show(int b)
+{
+	dl_bank = b;
+	perf_list(b);
+	dl_sel = cur_p < 0 ? 0 : cur_p;
+	dl_first = dl_sel > 7 ? dl_sel - 7 : 0;
+}
+
 static int close_box(int x, int y, int w)
 {
 	ui_area(UI_DLG + 99, x + w - 22, y + 1, 21, 20, 0);
@@ -104,20 +124,33 @@ static void dialog_run(void)
 	ui.bg = C_PANEL;
 	if (dlg_paint) ui_forget(UI_DLG, UI_IDS);   /* a new window: its widgets draw on it */
 	if (dlg == DLG_LOAD_PERF) {
-		const int x = 140, y = 92, w = 360, h = 300;
+		/* Ф6-2: the banks on the left, the performances of the bank on the right (docs/sketches/f6-load.png) */
+		const int x = 60, y = 72, w = 520, h = 330, rows = 15;
 		if (dlg_paint) {
 			window(x, y, w, h, "Load performance");
-			gfx_text(x + 8, y + 28, "/performance", C_DIM, -1, FONT_S);
-			gfx_text(x + 8, y + h - 26, "Enter / double click: load", C_DIM, -1, FONT_S);
-			dl_sel = cur_p < 0 ? 0 : cur_p; dl_first = dl_sel > 6 ? dl_sel - 6 : 0;
+			gfx_text(x + 8, y + 28, "banks", C_DIM, -1, FONT_S);
+			gfx_text(x + 8, y + h - 26, "Enter / double click: load;  Save as: into the bank", C_DIM, -1, FONT_S);
+			dl_show(cur_pb >= 0 ? cur_pb : pdef);
+			dl_bfirst = dl_bank > 7 ? dl_bank - 7 : 0;
 		}
-		const int r = ui_list(UI_DLG, x + 8, y + 44, w - 16, 13, np, perf_item, &dl_sel, &dl_first, 0);
+		const int ob = dl_bank;
+		ui_list(UI_DLG + 50, x + 8, y + 44, 168, rows, npb, pbank_item, &dl_bank, &dl_bfirst, 0);
+		if (ui.key == 0x100 + 0x4F && dl_bank < npb - 1) { dl_bank++; if (dl_bank >= dl_bfirst + rows) dl_bfirst++; }
+		else if (ui.key == 0x100 + 0x50 && dl_bank > 0) { dl_bank--; if (dl_bank < dl_bfirst) dl_bfirst--; }
+		if (dl_bank != ob) dl_show(dl_bank);
+		char d[64];
+		if (pbank[dl_bank].num) snprintf(d, sizeof d, "/performance/%03d_%s   %d", pbank[dl_bank].num, pbank[dl_bank].name, np);
+		else snprintf(d, sizeof d, "/performance   %d", np);
+		ui_text(UI_DLG + 70, x + 184, y + 28, w - 192, d, C_DIM, FONT_S);
+		const int r = ui_list(UI_DLG, x + 184, y + 44, w - 192, rows, np, perf_item, &dl_sel, &dl_first, 0);
 		if (ui_button(UI_DLG + 20, x + w - 160, y + h - 28, 72, "Load", !np) || r == 2 || (ui.key == 0x100 + 0x28 && np)) {
 			ui_dialog(DLG_NONE);
 			perf_load(dl_sel);
-		} else if (ui_button(UI_DLG + 21, x + w - 80, y + h - 28, 72, "Cancel", 0) || close_box(x, y, w) || ui.key == 0x100 + 0x29)
+		} else if (ui_button(UI_DLG + 21, x + w - 80, y + h - 28, 72, "Cancel", 0) || close_box(x, y, w) || ui.key == 0x100 + 0x29) {
 			ui_dialog(DLG_NONE);
-		else if (ui.key == 0x100 + 0x51 && dl_sel < np - 1) { dl_sel++; if (dl_sel >= dl_first + 13) dl_first++; }
+			perf_list(cur_pb >= 0 ? cur_pb : pdef);   /* perf[] of the loaded one again */
+		}
+		else if (ui.key == 0x100 + 0x51 && dl_sel < np - 1) { dl_sel++; if (dl_sel >= dl_first + rows) dl_first++; }
 		else if (ui.key == 0x100 + 0x52 && dl_sel > 0) { dl_sel--; if (dl_sel < dl_first) dl_first--; }
 	} else if (dlg == DLG_CONFIRM) {
 		const int x = 170, y = 180, w = 300, h = 100;
